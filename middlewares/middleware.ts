@@ -15,6 +15,10 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
   }
   try {
     const decoded: any = jwt.verify(token, process.env.JWT_SECRET_KEY as string);
+    // Staff tokens always carry a role. Guest tokens do not, and must never pass.
+    if (!decoded.role) {
+      return res.status(403).send({ message: "Access Denied" });
+    }
     const skipAuditLog = [
       "/searchAllGuest",
       "/getReserv",
@@ -35,6 +39,10 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
       "/fetchMovementByBookingId",
       "/fetchEachPassenger",
       "/getSignedDocumentUrl",
+      "/fetchAllItems",
+      "/fetchAllOrders",
+      "/fetchAllCouponsAdmin",
+      "/getBookingDetailsForRoom",
     ];
     const skipAuditLogUrls = [
       "/deleteBooking",
@@ -75,4 +83,13 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
     console.error("Invalid Token:", error);
     res.status(400).send({ message: "Invalid Token" });
   }
+}
+
+// Use after verifyAdmin.
+export function requireSuperadmin(req: Request, res: Response, next: NextFunction) {
+  const decoded: any = jwt.decode(req.headers.token as string);
+  if (decoded?.role !== "superadmin") {
+    return res.status(403).send({ message: "Access Denied" });
+  }
+  next();
 }

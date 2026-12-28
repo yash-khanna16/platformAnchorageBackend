@@ -485,11 +485,8 @@ export async function addOrderService(order: orderType) {
                               });
                           })
                           .catch((error) => {
-                            if (error.message === "internal server error") {
-                              reject("Error validating coupon");
-                            } else {
-                              reject(error.message);
-                            }
+                            // error can be a plain string or an object with a message
+                            reject(error?.message ?? "Error validating coupon");
                           });
                       } else {
                         order.discount = 0;

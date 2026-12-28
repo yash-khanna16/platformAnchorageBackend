@@ -5,7 +5,7 @@ import cors from "cors";
 import bcrypt, { hash } from "bcrypt";
 import guestRoutes from "./routes/guestroutes";
 import { loginAdmin } from "./controllers/guestcontroller";
-import { verifyAdmin } from "./middlewares/middleware";
+import { requireSuperadmin, verifyAdmin } from "./middlewares/middleware";
 import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
@@ -21,6 +21,11 @@ import nodemailer from "nodemailer";
 
 dotenv.config();
 const { ROOM_CODE } = process.env;
+
+// A failed request must never take the whole server down. Log it and carry on.
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled rejection:", reason);
+});
 
 const app = express();
 const port = 8000;
@@ -43,7 +48,8 @@ server.listen(port, () => {
 //     res.send("password mil gya :)");
 // })
 
-app.post("/createlogin", async (req: Request, res: Response) => {
+// Creating staff logins is superadmin only. This route used to be open to anyone.
+app.post("/createlogin", verifyAdmin, requireSuperadmin, async (req: Request, res: Response) => {
   const data = req.body; // Assuming req.body is an array of objects
   const insertions = [];
 
@@ -66,7 +72,7 @@ app.post("/createlogin", async (req: Request, res: Response) => {
 });
 app.get("/loginAdmin", loginAdmin);
 
-app.use("/api/admin/cos", cosAdminRoutes);
+app.use("/api/admin/cos", verifyAdmin, cosAdminRoutes);
 app.use("/api/admin", verifyAdmin, guestRoutes);
 app.use("/api/analytics", verifyAdmin, analyticsroutes);
 app.use("/api/movement", verifyAdmin, movementroutes);

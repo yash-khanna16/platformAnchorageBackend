@@ -30,13 +30,14 @@ import {
   fetchGuestDataByEmailService,
   fetchBookingDataForRoomService
 } from "../service/cosservice";
+import { bookingContactView, checkInView, guestCompanyView, roomLoginView } from "../service/guestview";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType } from "../types/cos";
 
 export const fetchBookingByRoom = async (req: Request, res: Response) => {
   const room = req.headers.room as string;
   try {
     const result = await fetchBookingFromRoomService(room);
-    res.status(200).send(result);
+    res.status(200).send(roomLoginView(result as any[]));
   } catch (error) {
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
@@ -87,14 +88,22 @@ export const putItem = async (req: Request, res: Response) => {
 export const addOrder = async (req: Request, res: Response) => {
   try {
     const orderDetails: orderType = req.body.orderDetails;
+    const validItems =
+      Array.isArray(orderDetails?.items) &&
+      orderDetails.items.length > 0 &&
+      orderDetails.items.every((item) => Number.isInteger(item.qty) && item.qty > 0);
+    if (!validItems) {
+      res.status(400).send({ message: "Please check the quantities and try again." });
+      return;
+    }
     const result = await addOrderService(orderDetails);
 
     res.status(200).send(result);
   } catch (error: any) {
     console.log("error placing order: ", error)
-    if (error.notAvailable || error.mealsRedeemed || error.message) {
+    if (error?.notAvailable || error?.mealsRedeemed || error?.message) {
       res.status(401).send(error);
-    } else if (error.booking_expired) {
+    } else if (error?.booking_expired) {
       res.status(415).send(error)
     } else {
       res.status(500).send({ message: "Something went wrong!" });
@@ -171,7 +180,7 @@ export const fetchBookingByBookingId = async (req: Request, res: Response) => {
     const bookingId = req.headers.bookingid as string;
 
     const result = await fetchBookingByBookingIdService(bookingId);
-    res.status(200).send(result);
+    res.status(200).send(bookingContactView(result));
   } catch (error) {
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
@@ -317,7 +326,7 @@ export const fetchCheckinByRoom = async (req: Request, res: Response) => {
     const room = req.headers.room as string;
     console.log(room);
     const result = await fetchCheckinByRoomService(room);
-    res.status(200).send(result);
+    res.status(200).send(checkInView(result as any[]));
   } catch (error) {
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
@@ -347,7 +356,7 @@ export const fetchGuestDataByEmail = async (req: Request, res: Response) => {
   try {
     const guestEmail = req.headers.guestemail as string;
     const result = await fetchGuestDataByEmailService(guestEmail);
-    res.status(200).send(result);
+    res.status(200).send(guestCompanyView(result));
   } catch (error) {
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
