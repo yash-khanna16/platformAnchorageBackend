@@ -1,50 +1,67 @@
 import { QueryResult } from "pg";
+import { CompanyStays, mergeCompanies } from "./companynames";
+import { daysOf, joinStays } from "./stays";
 import {
   getAverageBreakfastBoughtPerDay,
   getAverageBreakfastBoughtPerDayQuarter,
   getAverageBreakfastBoughtPerDayYear,
-  getAverageCompanyBookingForMonthandYear,
-  getAverageCompanyBookingForQuarterandYear,
-  getAverageCompanyBookingForYear,
+  getChartBookings,
+  getChartDays,
+  getCompanyNames,
   getAverageMealsBoughtPerDay,
   getAverageMealsBoughtPerDayQuarter,
   getAverageMealsBoughtPerDayYear,
-  getRoomsBookedPerDay,
-  getRoomsBookedPerDayQuarter,
-  getRoomsBookedPerDayYear,
   fetchTotalProfitPerDayModel,
   fetchTotalProfitPerQuarterModel,
   fetchTotalProfitPerYearModel
 } from "../models/analyticsmodel";
 
+// Every guest once, and the days of the chart: `months` months from `firstMonth` on, up to today.
+async function fetchStays(year: number, firstMonth: number, months: 1 | 3 | 12) {
+  const [days, bookings] = await Promise.all([
+    getChartDays(year, firstMonth, months),
+    getChartBookings(year, firstMonth, months),
+  ]);
+  return { days: days.rows as { day: string }[], stays: joinStays(bookings.rows) };
+}
+
+// Guests staying on each day.
+async function fetchBookings(year: number, firstMonth: number, months: 1 | 3 | 12) {
+  try {
+    const { days, stays } = await fetchStays(year, firstMonth, months);
+    const guests = days.map(() => 0);
+    for (const stay of stays) for (const { day, counts } of daysOf(stay, days.length)) guests[day] += counts;
+    return days.map(({ day }, index) => ({ booking_date: day, rooms_booked: guests[index] }));
+  } catch (error) {
+    console.log(error);
+    throw error;
+  }
+}
+
+// Bookings and nights per company, on the same days.
+async function fetchCompanies(year: number, firstMonth: number, months: 1 | 3 | 12) {
+  try {
+    const [{ days, stays }, names] = await Promise.all([fetchStays(year, firstMonth, months), getCompanyNames()]);
+    const companies = new Map<string | null, CompanyStays>();
+    for (const { company, ...stay } of stays) {
+      const nights = daysOf(stay, days.length).reduce((total, { counts }) => total + counts, 0);
+      if (!nights) continue;
+      const row = companies.get(company) ?? { company, bookings: 0, nights: 0 };
+      companies.set(company, { company, bookings: row.bookings + 1, nights: row.nights + nights });
+    }
+    return mergeCompanies([...companies.values()], names.rows);
+  } catch (error) {
+    console.log(error);
+    throw error;
+  }
+}
+
 export async function fetchRoomsBookedPerDay(year: number, month: number) {
-  return new Promise((resolve, reject) => {
-    getRoomsBookedPerDay(year, month)
-      .then((results) => {
-        results.rows.map((row: { booking_date: string }) => {
-          row.booking_date = toLocalISOString(new Date(row.booking_date));
-        });
-        resolve(results.rows);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("Internal Server Error");
-      });
-  });
+  return fetchBookings(year, month, 1);
 }
 
 export async function fetchAverageCompanyBookingForMonthandYear(year: number, month: number) {
-  return new Promise((resolve, reject) => {
-    getAverageCompanyBookingForMonthandYear(year, month)
-      .then((results) => {
-        const res = results.rows.filter((row: { company: string | null; average_rooms_booked: string }) => row.company !== null);
-        resolve(res);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("Internal Server Error");
-      });
-  });
+  return fetchCompanies(year, month, 1);
 }
 
 export async function fetchAverageMealsBoughtPerDay(year: number, month: number) {
@@ -81,33 +98,11 @@ export async function fetchAverageBreakfastBoughtPerDay(year: number, month: num
     });
 }
 export async function fetchRoomsBookedPerDayQuarter(year: string, quarter: string) {
-  return new Promise((resolve, reject) => {
-    getRoomsBookedPerDayQuarter(year, quarter)
-    .then((results) => {
-      results.rows.map((row: { booking_date: string }) => {
-        row.booking_date = toLocalISOString(new Date(row.booking_date));
-      });
-        resolve(results.rows);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("Internal Server Error");
-      });
-  });
+  return fetchBookings(Number(year), (Number(quarter) - 1) * 3 + 1, 3);
 }
 
 export async function fetchAverageCompanyBookingForQuarterandYear(year: string, quarter: string) {
-  return new Promise((resolve, reject) => {
-    getAverageCompanyBookingForQuarterandYear(year, quarter)
-      .then((results) => {
-        const res = results.rows.filter((row: { company: string | null; average_rooms_booked: string }) => row.company !== null);
-        resolve(res);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("Internal Server Error");
-      });
-  });
+  return fetchCompanies(Number(year), (Number(quarter) - 1) * 3 + 1, 3);
 }
 
 export async function fetchAverageMealsBoughtPerDayQuarter(year: string, quarter: string) {
@@ -143,33 +138,11 @@ export async function fetchAverageBreakfastBoughtPerDayQuarter(year: string, qua
   });
 }
 export async function fetchRoomsBookedPerDayYear(year: string) {
-  return new Promise((resolve, reject) => {
-    getRoomsBookedPerDayYear(year)
-    .then((results) => {
-      results.rows.map((row: { booking_date: string }) => {
-        row.booking_date = toLocalISOString(new Date(row.booking_date));
-      });
-      resolve(results.rows);
-    })
-    .catch((error) => {
-      console.log(error);
-      reject("Internal Server Error");
-    });
-  });
+  return fetchBookings(Number(year), 1, 12);
 }
 
 export async function fetchAverageCompanyBookingForYear(year: string) {
-  return new Promise((resolve, reject) => {
-    getAverageCompanyBookingForYear(year)
-    .then((results) => {
-      const res = results.rows.filter((row: { company: string | null; average_rooms_booked: string }) => row.company !== null);
-      resolve(res);
-    })
-    .catch((error) => {
-      console.log(error);
-      reject("Internal Server Error");
-    });
-  });
+  return fetchCompanies(Number(year), 1, 12);
 }
 
 export async function fetchAverageMealsBoughtPerDayYear(year: string) {

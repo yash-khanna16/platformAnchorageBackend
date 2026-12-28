@@ -1,22 +1,19 @@
 import pool from "../db";
-import { AverageBreakfastBoughtPerDay, AverageBreakfastBoughtPerQuarter, AverageBreakfastBoughtPerYear, averageCompanyBookingForMonthandYear, averageCompanyBookingForQuarterandYear, averageCompanyBookingForYear, AverageMealsBoughtPerDay, AverageMealsBoughtPerQuarter, AverageMealsBoughtPerYear, RoomsBookedPerDay, RoomsBookedPerQuarter, RoomsBookedPerYear,fetchTotalProfitPerDayQuery,fetchTotalProfitPerDayQueryForQuarter,fetchTotalProfitPerDayQueryForYear} from "./analyticsqueries";
+import { chartBookings, chartDays } from "./staysSql";
+import { AverageBreakfastBoughtPerDay, AverageBreakfastBoughtPerQuarter, AverageBreakfastBoughtPerYear, AverageMealsBoughtPerDay, AverageMealsBoughtPerQuarter, AverageMealsBoughtPerYear, fetchTotalProfitPerDayQuery,fetchTotalProfitPerDayQueryForQuarter,fetchTotalProfitPerDayQueryForYear} from "./analyticsqueries";
 
-export async function getRoomsBookedPerDay(year:number,month:number) {
-    try {
-        const result = await pool.query(RoomsBookedPerDay,[year,month]);
-        return result;
-      } catch (error) {
-        throw error;
-      }
+// Both cover `months` months from `firstMonth` on, up to today.
+export async function getChartDays(year: number, firstMonth: number, months: 1 | 3 | 12) {
+  return pool.query(chartDays, [year, firstMonth, months]);
 }
 
-export async function getAverageCompanyBookingForMonthandYear(year:number, month: number) {
-  try {
-    const result = await pool.query(averageCompanyBookingForMonthandYear,[year, month]);
-    return result;
-  } catch (error) {
-    throw error;
-  }
+export async function getChartBookings(year: number, firstMonth: number, months: 1 | 3 | 12) {
+  return pool.query(chartBookings, [year, firstMonth, months]);
+}
+
+// Spellings that belong to a company but do not look like it.
+export async function getCompanyNames() {
+  return pool.query("SELECT typed, company FROM company_names");
 }
 
 export async function getAverageMealsBoughtPerDay(year:number, month:number) {
@@ -35,25 +32,6 @@ export async function getAverageBreakfastBoughtPerDay(year:number, month:number)
     throw error;
   }
 }
-export async function getRoomsBookedPerDayQuarter(year:string,quarter:string) {
-  try {
-    
-    const result = await pool.query(RoomsBookedPerQuarter,[year,quarter]);
-    return result;
-  } catch (error) {
-        throw error;
-      }
-    }
-
-    export async function getAverageCompanyBookingForQuarterandYear(year:string, quarter: string) {
-      try {
-    const result = await pool.query(averageCompanyBookingForQuarterandYear,[year, quarter]);
-    return result;
-  } catch (error) {
-    throw error;
-  }
-}
-
 export async function getAverageMealsBoughtPerDayQuarter(year:string, quarter:string) {
   try {
     const result = await pool.query(AverageMealsBoughtPerQuarter,[year, quarter]);
@@ -70,25 +48,7 @@ export async function getAverageBreakfastBoughtPerDayQuarter(year:string, quarte
     throw error;
   }
 }
-export async function getRoomsBookedPerDayYear(year:string) {
-    try {
-      const result = await pool.query(RoomsBookedPerYear,[year]);
-      return result;
-    } catch (error) {
-      throw error;
-    }
-  }
-  
-  export async function getAverageCompanyBookingForYear(year:string) {
-    try {
-      const result = await pool.query(averageCompanyBookingForYear,[year]);
-      return result;
-    } catch (error) {
-      throw error;
-    }
-  }
-  
-  export async function getAverageMealsBoughtPerDayYear(year:string) {
+export async function getAverageMealsBoughtPerDayYear(year:string) {
     try {
       const result = await pool.query(AverageMealsBoughtPerYear,[year]);
     return result;

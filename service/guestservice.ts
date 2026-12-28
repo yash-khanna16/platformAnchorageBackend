@@ -308,6 +308,7 @@ export function editBookingData(bookingData: {
           await editGuestData(bookingData, bookingData.room);
         }
         else {
+          // The seconds in this check-out tell the bookings charts that the guest only changed rooms (see models/staysSql.ts).
           await editGuestData({ ...bookingData, checkout: currentTime }, guestData.rows[0].room);
           await addBooking({ booking_id: uuidv4(), checkin: currentTime, checkout: bookingData.checkout, email: bookingData.email, meal_veg: bookingData.meal_veg, meal_non_veg: bookingData.meal_non_veg, remarks: bookingData.remarks, additional: bookingData.additional, room: bookingData.room, breakfast: bookingData.breakfast, name: bookingData.name, phone: bookingData.phone, company: bookingData.company, vessel: bookingData.vessel, rank: bookingData.rank, guestId: bookingData.guestId })
         }
