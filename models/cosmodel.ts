@@ -295,7 +295,7 @@ export async function fetchAllOrdersModel() {
 // Returns false if the order is gone or not in one of the states in `from`.
 export async function updateOrderStatusModel(orderid: string, status: string, from: string[]): Promise<boolean> {
   try {
-    const result = await pool.query(updateOrderStatusQuery, [status, orderid, from]);
+    const result = await pool.query(updateOrderStatusQuery, [status, orderid, from, status]);
     return result.rowCount === 1;
   } catch (error) {
     console.error("Error updating order status", error);
