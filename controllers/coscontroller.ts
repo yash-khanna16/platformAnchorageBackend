@@ -30,6 +30,7 @@ import {
   fetchGuestDataByEmailService,
   fetchBookingDataForRoomService
 } from "../service/cosservice";
+import { OrderRefused } from "../service/orderflow";
 import { bookingContactView, checkInView, guestCompanyView, roomLoginView } from "../service/guestview";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType } from "../types/cos";
 
@@ -117,10 +118,12 @@ export const deleteOrder = async (req: Request, res: Response) => {
     const orderid: string = req.headers.orderid as string;
     const reason: string = req.headers.reason as string;
     const reject: boolean = req.headers.reject === "true";
-    const result = await deleteOrderService(orderid, reason, reject);
+    const onlyIfWaiting: boolean = req.headers.onlyifwaiting === "true";
+    const result = await deleteOrderService(orderid, reason, reject, onlyIfWaiting);
 
     res.status(200).send(result);
   } catch (error) {
+    if (error instanceof OrderRefused) return res.status(error.code).send({ message: error.message, status: error.status });
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
 };
@@ -151,6 +154,7 @@ export const updateOrderStatus = async (req: Request, res: Response) => {
     const result = await updateOrderStatusService(orderid, status);
     res.status(200).send(result);
   } catch (error) {
+    if (error instanceof OrderRefused) return res.status(error.code).send({ message: error.message, status: error.status });
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
 };

@@ -20,7 +20,6 @@ import dayjs from "dayjs";
 import nodemailer from "nodemailer";
 
 dotenv.config();
-const { ROOM_CODE } = process.env;
 
 // A failed request must never take the whole server down. Log it and carry on.
 process.on("unhandledRejection", (reason) => {

@@ -36,8 +36,19 @@ is_up() {   # waits up to 40 seconds for the app inside a container to answer
   return 1
 }
 
-passes_checks() {
-  "${D[@]}" exec -e NODE_NO_WARNINGS=1 "$1" node --experimental-fetch scripts/smoke-lockdown.mjs http://localhost:8000
+passes_checks() {   # every scripts/smoke-*.mjs has to pass
+  local check
+  for check in "$HERE"/scripts/smoke-*.mjs; do
+    "${D[@]}" exec -e NODE_NO_WARNINGS=1 "$1" node --experimental-fetch "scripts/$(basename "$check")" http://localhost:8000 || return 1
+  done
+}
+
+# Names like "...:latest" that stood for one version now stand for another.
+move_names() {   # from this image, to that one
+  local name
+  for name in $("${D[@]}" image inspect -f '{{range .RepoTags}}{{println .}}{{end}}' "$1" 2>/dev/null); do
+    case "$name" in "${IMAGE%:*}":*) ;; *) "${D[@]}" tag "$2" "$name" ;; esac
+  done
 }
 
 put_back() {
@@ -68,7 +79,7 @@ if [ "${1:-}" = undo ]; then
   "${D[@]}" stop -t 5 "$NAME" >/dev/null
   "${D[@]}" update --restart=no "$NAME" >/dev/null
   "${D[@]}" rename "$NAME" "${NAME}_undone_$STAMP"
-  "${D[@]}" tag "$(about "$BEFORE" '{{.Image}}')" "$(about "$BEFORE" '{{.Config.Image}}')" 2>/dev/null
+  move_names "$(about "${NAME}_undone_$STAMP" '{{.Image}}')" "$(about "$BEFORE" '{{.Image}}')"
   "${D[@]}" rename "$BEFORE" "$NAME"
   "${D[@]}" update --restart="$POLICY" "$NAME" >/dev/null
   "${D[@]}" start "$NAME" >/dev/null
@@ -117,7 +128,6 @@ passes_checks "$TRIAL" || give_up "the new version did not pass its checks."
 
 # ---- 4. Swap -----------------------------------------------------------------
 say "4 of 4  Swapping it in. The site pauses for a few seconds..."
-OLD_TAG="$(about "$NAME" '{{.Config.Image}}')"
 SWAPPING=yes
 "${D[@]}" stop -t 5 "$NAME" >/dev/null || exit 1
 "${D[@]}" rename "$NAME" "$BEFORE" || exit 1
@@ -128,7 +138,7 @@ is_up "$NAME" || { "${D[@]}" logs --tail 15 "$NAME"; exit 1; }
 passes_checks "$NAME" || exit 1
 curl -fsS -m 10 -o /dev/null "http://localhost:$HOST_PORT/" || exit 1
 SWAPPING=no
-case "$OLD_TAG" in sha256:*|"") ;; *) "${D[@]}" tag "$IMAGE" "$OLD_TAG" ;; esac
+move_names "$(about "$BEFORE" '{{.Image}}')" "$IMAGE"
 
 # Old stopped copies that restart by themselves fight for the same port after a server
 # reboot, and an old version can win. This covers the websites' old copies too.

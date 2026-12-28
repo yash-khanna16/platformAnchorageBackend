@@ -13,7 +13,8 @@ import {
   fetchBookingByEmailIdQuery,
   fetchBookingFromRoomQuery,
   fetchOrderByBookingIdQuery,
-  fetchOrderDetailsByOrderIdQuery,
+  fetchOrderQuery,
+  fetchOrderStatusQuery,
   fetchOTPQuery,
   updateItemQuery,
   updateOrderStatusQuery,
@@ -212,12 +213,15 @@ export async function fetchItemsModel(items: string[]): Promise<itemDetailsType[
   }
 }
 
-export async function deleteOrderModel(orderid: string) {
+// Returns false if there was nothing to delete, because the order is gone or no longer in
+// one of the states in `onlyFrom`.
+export async function deleteOrderModel(orderid: string, onlyFrom: string[] | null = null): Promise<boolean> {
   try {
-    await pool.query(deleteOrderQuery, [orderid]);
+    const result = await pool.query(deleteOrderQuery, [orderid, onlyFrom]);
+    if (result.rowCount === 0) return false;
     await pool.query(deleteOrderDetailsQuery, [orderid]);
 
-    return { message: "Deleted order successfully!" };
+    return true;
   } catch (error) {
     console.error("Error deleting order", error);
     throw new Error("Error deleting order");
@@ -293,10 +297,11 @@ export async function fetchAllOrdersModel() {
   }
 }
 
-export async function updateOrderStatusModel(orderid: string, status: string) {
+// Returns false if the order is gone or not in one of the states in `from`.
+export async function updateOrderStatusModel(orderid: string, status: string, from: string[]): Promise<boolean> {
   try {
-    await pool.query(updateOrderStatusQuery, [status, orderid]);
-    return { message: "Order status updated successfully" };
+    const result = await pool.query(updateOrderStatusQuery, [status, orderid, from]);
+    return result.rowCount === 1;
   } catch (error) {
     console.error("Error updating order status", error);
     throw new Error("Error updating order status");
@@ -335,13 +340,24 @@ export async function deleteItemModel(itemid: string) {
   }
 }
 
-export async function fetchOrderDetailsByOrderId(orderid: string) {
+export async function fetchOrderModel(orderid: string) {
   try {
-    const result = await pool.query(fetchOrderDetailsByOrderIdQuery, [orderid]);
+    const result = await pool.query(fetchOrderQuery, [orderid]);
     return result.rows;
   } catch (error) {
     console.error("Error fetching order", error);
     throw new Error("Error fetching order");
+  }
+}
+
+// Null if there is no such order.
+export async function fetchOrderStatusModel(orderid: string): Promise<string | null> {
+  try {
+    const result = await pool.query(fetchOrderStatusQuery, [orderid]);
+    return result.rows.length ? result.rows[0].status : null;
+  } catch (error) {
+    console.error("Error fetching order status", error);
+    throw new Error("Error fetching order status");
   }
 }
 

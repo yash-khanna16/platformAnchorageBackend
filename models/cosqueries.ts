@@ -14,7 +14,8 @@ export const fetchAllItemsQuery = `SELECT * FROM items JOIN category ON items.ca
 
 export const addOrderQuery = `INSERT INTO orders (booking_id, room, remarks, created_at, status, discount, delay, platform_fee, gst, platform_fee_gst) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING order_id;`;
 
-export const deleteOrderQuery = `DELETE FROM orders WHERE order_id = $1`;
+// $2 limits the delete to orders in one of these states. Leave it null to delete in any state.
+export const deleteOrderQuery = `DELETE FROM orders WHERE order_id = $1 AND ($2::text[] IS NULL OR status::text = ANY($2::text[])) RETURNING order_id`;
 
 export const deleteOrderDetailsQuery = `DELETE FROM order_details WHERE order_id = $1`;
 
@@ -45,7 +46,7 @@ export const fetchOrderByBookingIdQuery = `
     ORDER BY created_at DESC;
 `;
 
-export const fetchAllOrdersQuery = `
+const ordersQuery = (where = "") => `
   SELECT 
     orders.*,
     order_details.*,
@@ -58,32 +59,22 @@ export const fetchAllOrdersQuery = `
     UNION ALL 
     SELECT * FROM logs
   ) AS all_bookings ON orders.booking_id = all_bookings.booking_id 
-  left JOIN guests ON all_bookings.guest_email = guests.email;
+  left JOIN guests ON all_bookings.guest_email = guests.email
+  ${where};
 `;
 
-export const updateOrderStatusQuery = `UPDATE orders SET status = $1 WHERE order_id = $2; `;
+export const fetchAllOrdersQuery = ordersQuery();
+
+export const fetchOrderQuery = ordersQuery("WHERE orders.order_id = $1");
+
+export const fetchOrderStatusQuery = `SELECT status FROM orders WHERE order_id = $1;`;
+
+// Only moves the order if it is still in one of the states in $3.
+export const updateOrderStatusQuery = `UPDATE orders SET status = $1 WHERE order_id = $2 AND status::text = ANY($3::text[]) RETURNING order_id;`;
 
 export const updateItemQuery = `UPDATE items SET name = $1, description = $2, price = $3, type = $4, category_id = $5, available = $6, time_to_prepare = $7, base_price = $9 WHERE item_id = $8;`;
 
 export const deleteItemQuery = `DELETE FROM items WHERE item_id=$1`;
-
-export const fetchOrderDetailsByOrderIdQuery = `  
-SELECT 
-    orders.*,
-    order_details.*,
-    items.*,
-    ${guestName("all_bookings", "guests")} AS guest_name,
-    guests.email AS guest_email
-  FROM orders 
-  JOIN order_details ON orders.order_id = order_details.order_id 
-  JOIN items ON order_details.item_id = items.item_id 
-  JOIN (
-    SELECT * FROM bookings 
-    UNION ALL 
-    SELECT * FROM logs
-  ) AS all_bookings ON orders.booking_id = all_bookings.booking_id 
-  JOIN guests ON all_bookings.guest_email = guests.email
-  WHERE orders.order_id = $1;`;
 
 export const fetchBookingByEmailIdQuery = `SELECT *, ${guestDetailColumns("bookings", "guests")} FROM guests JOIN bookings ON bookings.guest_email = guests.email where guests.email=$1`;
 

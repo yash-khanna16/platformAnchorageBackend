@@ -15,7 +15,8 @@ import {
   updateItemModel,
   updateOrderStatusModel,
   updateOTP,
-  fetchOrderDetailsByOrderId,
+  fetchOrderModel,
+  fetchOrderStatusModel,
   updateDelayModel,
   updateFeedbackModel,
   fetchFeedbackCOSModel,
@@ -49,7 +50,8 @@ import dotenv from "dotenv";
 import otpGenerator from "otp-generator";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType } from "../types/cos";
 import { v4 as uuidv4 } from "uuid";
-import { getIO } from "../socket";
+import { tellStaffOrdersChanged } from "../socket";
+import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
 import jwt from "jsonwebtoken";
 import { couponPendingQueue } from "./priorityqueue";
 import {
@@ -63,7 +65,6 @@ import {
 import { fetchMealsByBookingId } from "../controllers/guestcontroller";
 
 dotenv.config();
-const { ROOM_CODE } = process.env;
 
 const maxTries = 10;
 const COUPON_MAIL_INTERVAL = 35 * 60 * 1000; // 35 minutes
@@ -417,7 +418,9 @@ async function updateMeals(booking_id: string, items: { item_id: string; qty: nu
 
 export async function addOrderService(order: orderType) {
   return new Promise((resolve, reject) => {
+    // The server decides both of these, whatever the phone sends.
     order.created_at = new Date().getTime().toString();
+    order.status = "Placed";
 
     console.log(order)
 
@@ -535,12 +538,12 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
   return new Promise((resolve, reject) => {
     addOrderModel(order)
       .then(async (results) => {
+        // The order is saved, so the staff screens hear about it before anything else.
+        tellStaffOrdersChanged();
         try {
-          const io = getIO();
-          let details: OrderDetails[] = (await fetchAllOrdersService()) as OrderDetails[];
-          if (ROOM_CODE) {
-            io.to(ROOM_CODE).emit("order_received", details);
-          }
+          const saved = await fetchOrder(order.order_id);
+          if (!saved) throw new Error(`order ${order.order_id} was saved but could not be read back`);
+          const details: OrderDetails[] = [saved];
 
           // Use the amounts persisted by addOrderModel (the values actually
           // charged on this order), not a live recomputation - so this stays
@@ -715,7 +718,11 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
 
           resolve({ message: "Order received successfully", details: details[0] });
         } catch (error) {
-          console.log("error fetching order details");
+          // The order is saved and the staff know. Only its confirmation email failed, so
+          // the guest must still hear that it went through.
+          console.log("Order saved, but its confirmation failed: ", error);
+          const items = order.items.map((item) => ({ ...item, time_to_prepare: order.time_to_prepare }));
+          resolve({ message: "Order received successfully", details: { ...order, items } });
         }
       })
       .catch((error) => {
@@ -725,11 +732,19 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
   });
 }
 
-export async function deleteOrderService(orderId: string, reason: string, reject: boolean) {
+// `onlyIfWaiting` is for rejecting a new order: it must not remove one that somebody
+// else has just accepted.
+export async function deleteOrderService(orderId: string, reason: string, reject: boolean, onlyIfWaiting = false) {
   return new Promise(async (resolve, rejectFn) => {
     try {
-      const orderDetails = await fetchOrderDetailsByOrderId(orderId);
-      await deleteOrderModel(orderId);
+      const orderDetails = await fetchOrderModel(orderId);
+      if (!(await deleteOrderModel(orderId, onlyIfWaiting ? WAITING : null))) {
+        const status = await fetchOrderStatusModel(orderId);
+        rejectFn(status === null ? orderIsGone() : new OrderRefused(`This order was already ${status.toLowerCase()}.`, 409, status));
+        return;
+      }
+      tellStaffOrdersChanged();
+      if (orderDetails.length === 0) return resolve({ details: await fetchAllOrdersService() });
 
       let time_to_prepare = 0;
       orderDetails.map((item: any) => {
@@ -738,16 +753,15 @@ export async function deleteOrderService(orderId: string, reason: string, reject
 
       console.log("order delete: ", orderDetails);
 
+      // Counted from when the order was placed, so that a late rejection still gives the
+      // meal back on the right day.
       const redemptionDate = new Date(
-        new Date().getTime() +
+        Number(orderDetails[0].created_at) +
           time_to_prepare * 60 * 1000 + // Convert minutes to milliseconds
           Number(orderDetails[0].delay) * 60 * 1000
       );
 
-      console.log("first ", redemptionDate);
-
       if (isMealOrder(orderDetails)) {
-        console.log("second");
         const meals: MealDetails = (await fetchMealsByBookingIdAndDateModel(orderDetails[0].booking_id, redemptionDate))[0];
         console.log("meals: ", meals);
         if (meals) {
@@ -786,11 +800,7 @@ export async function deleteOrderService(orderId: string, reason: string, reject
         }
       }
 
-      const io = getIO();
-      let details = await fetchAllOrdersService();
-      if (ROOM_CODE) {
-        io.to(ROOM_CODE).emit("order_deleted", details);
-      }
+      const details = await fetchAllOrdersService();
 
       if (reject) {
         const mailOptions = {
@@ -926,6 +936,11 @@ function convertOrders(results: any) {
   return transformedResults;
 }
 
+async function fetchOrder(orderId: string): Promise<OrderDetails | null> {
+  const orders: OrderDetails[] = Object.values(convertOrders(await fetchOrderModel(orderId)));
+  return orders[0] ?? null;
+}
+
 export async function fetchAllOrdersService() {
   return new Promise((resolve, reject) => {
     fetchAllOrdersModel()
@@ -951,162 +966,111 @@ const getCurrentDateInYYYYMMDD = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+// Moves an order one step on. If somebody else already did, nothing changes and the
+// answer says where the order is now.
 export async function updateOrderStatusService(orderid: string, status: string) {
-  return new Promise((resolve, reject) => {
-    updateOrderStatusModel(orderid, status)
-      .then(async (results) => {
-        try {
-          const res = await fetchOrderDetailsByOrderId(orderid);
-          const transformedResults = convertOrders(res);
-          const details: OrderDetails[] = Object.values(transformedResults);
-          console.log("res: ", details[0]);
+  const from = ORDER_STEPS[status];
+  if (!from) throw new OrderRefused("An order cannot be set to that.", 400, null);
 
-          if (status === "Delivered") {
-            // let meals: MealDetails = (await fetchMealsByBookingIdAndDateModel(details[0].booking_id, new Date()))[0];
+  if (!(await updateOrderStatusModel(orderid, status, from))) {
+    const current = await fetchOrderStatusModel(orderid);
+    if (current === null) throw orderIsGone();
+    return { message: `This order was already ${current.toLowerCase()}.`, status: current, changed: false };
+  }
 
-            // if (!meals) {
-            //   meals = {
-            //     booking_id: details[0].booking_id,
-            //     date: new Date(),
-            //     breakfast_veg: 0,
-            //     breakfast_nonveg: 0,
-            //     lunch_veg: 0,
-            //     lunch_nonveg: 0,
-            //     dinner_veg: 0,
-            //     dinner_nonveg: 0,
-            //   };
-            // }
-            // console.log("meals: ", meals);
+  tellStaffOrdersChanged();
+  if (status === "Delivered") {
+    sendDeliveredEmail(orderid).catch((error) => console.log("Error sending mail: ", error));
+  }
+  return { message: "Order status updated successfully", status, changed: true };
+}
 
-            // details[0].items.map((item) => {
-            //   switch (item.item_id) {
-            //     case process.env.BREAKFAST_VEG_ID:
-            //       meals.breakfast_veg = (meals.breakfast_veg || 0) + item.qty;
-            //       break;
-            //     case process.env.LUNCH_VEG_ID:
-            //       meals.lunch_veg = (meals.lunch_veg || 0) + item.qty;
-            //       break;
-            //     case process.env.DINNER_VEG_ID:
-            //       meals.dinner_veg = (meals.dinner_veg || 0) + item.qty;
-            //       break;
-            //     case process.env.BREAKFAST_NON_VEG_ID:
-            //       meals.breakfast_nonveg = (meals.breakfast_nonveg || 0) + item.qty;
-            //       break;
-            //     case process.env.LUNCH_NON_VEG_ID:
-            //       meals.lunch_nonveg = (meals.lunch_nonveg || 0) + item.qty;
-            //       break;
-            //     case process.env.DINNER_NON_VEG_ID:
-            //       meals.dinner_nonveg = (meals.dinner_nonveg || 0) + item.qty;
-            //       break;
-            //     default:
-            //       break; // Handle items that don't match any meal type
-            //   }
-            // });
-            // meals.date = new Date(meals.date);
-            // console.log("updating meals");
+async function sendDeliveredEmail(orderid: string) {
+  const order = await fetchOrder(orderid);
+  if (!order?.guest_email) return;
 
-            // try {
-            //   await updateMealsModel([meals]);
-            //   console.log("meals updated...");
-            // } catch (error) {
-            //   console.log("failed to update meals: ", error);
-            // }
-            // // }
+  const mailOptions = {
+    from: process.env.COS_EMAIL,
+    to: order.guest_email,
+    subject: `Items Delivered - [Order #${order.order_id}]`,
+    html: `
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Item Delivered</title>
+      </head>
+      <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
+          <table width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                  <td align="center" style="padding: 20px;">
+                      <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
+                          <tr>
+                              <td style="padding: 20px; text-align: center;">
+                                  <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
+                                  <h1 style="margin: 0; color: #333;">Your Items have been Delivered!</h1>
+                                  <p style="margin: 10px 0 20px; color: #777;">Order #${order.order_id}</p>
+                              </td>
+                          </tr>
+                          <tr>
+                              <td style="padding: 20px;">
+                                  <p style="margin: 10px 0; color: #555;">Dear ${order.guest_name},</p>
+                                  <p style="margin: 10px 0; color: #555;">We are happy to inform you that your order has been successfully delivered to your room <strong>${
+                                    order.room
+                                  }</strong>.</p>
+                                  <p style="margin: 10px 0; color: #555;">Here is a summary of your order:</p>
+                              </td>
+                          </tr>
+                          <tr>
+                              <td style="padding: 20px;">
+                                  <h3 style="color: #333;">Order Summary</h3>
+                                  <ul style="margin: 0; padding: 0; list-style-type: none;">
+                                      ${order.items
+                                        .map(
+                                          (item) => `
+                                          <li style="margin: 10px 0;">
+                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
+                                              <br>
+                                              <em>${item.description}</em>
+                                          </li>
+                                      `
+                                        )
+                                        .join("")}
+                                  </ul>
+                              </td>
+                          </tr>
+                          <tr>
+                              <td style="padding: 20px;">
+                                  <p style="margin: 10px 0; color: #555;">If your order has not been delivered, please contact the front desk immediately at <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a>.</p>
+                                  <p style="margin: 10px 0; color: #555;">For any other questions or issues, feel free to reach out to us as well:</p>
+                                  <p style="margin: 10px 0; color: #555;">
+                                      <strong>Customer Support:</strong> <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a><br>
+                  
+                                  </p>
+                                  <p style="margin: 10px 0; color: #555;">Thank you for choosing Anchorage. We look forward to serving you again!</p>
+                              </td>
+                          </tr>
+                          <tr>
+                              <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
+                                  <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
+                              </td>
+                          </tr>
+                      </table>
+                  </td>
+              </tr>
+          </table>
+      </body>
+      </html>
+    `,
+  };
 
-            const mailOptions = {
-              from: process.env.COS_EMAIL,
-              to: details[0].guest_email,
-              subject: `Items Delivered - [Order #${details[0].order_id}]`,
-              html: `
-                <!DOCTYPE html>
-                <html lang="en">
-                <head>
-                    <meta charset="UTF-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Item Delivered</title>
-                </head>
-                <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-                    <table width="100%" cellpadding="0" cellspacing="0" border="0">
-                        <tr>
-                            <td align="center" style="padding: 20px;">
-                                <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
-                                    <tr>
-                                        <td style="padding: 20px; text-align: center;">
-                                            <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
-                                            <h1 style="margin: 0; color: #333;">Your Items have been Delivered!</h1>
-                                            <p style="margin: 10px 0 20px; color: #777;">Order #${details[0].order_id}</p>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td style="padding: 20px;">
-                                            <p style="margin: 10px 0; color: #555;">Dear ${details[0].guest_name},</p>
-                                            <p style="margin: 10px 0; color: #555;">We are happy to inform you that your order has been successfully delivered to your room <strong>${
-                                              details[0].room
-                                            }</strong>.</p>
-                                            <p style="margin: 10px 0; color: #555;">Here is a summary of your order:</p>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td style="padding: 20px;">
-                                            <h3 style="color: #333;">Order Summary</h3>
-                                            <ul style="margin: 0; padding: 0; list-style-type: none;">
-                                                ${details[0].items
-                                                  .map(
-                                                    (item) => `
-                                                    <li style="margin: 10px 0;">
-                                                        <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
-                                                        <br>
-                                                        <em>${item.description}</em>
-                                                    </li>
-                                                `
-                                                  )
-                                                  .join("")}
-                                            </ul>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td style="padding: 20px;">
-                                            <p style="margin: 10px 0; color: #555;">If your order has not been delivered, please contact the front desk immediately at <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a>.</p>
-                                            <p style="margin: 10px 0; color: #555;">For any other questions or issues, feel free to reach out to us as well:</p>
-                                            <p style="margin: 10px 0; color: #555;">
-                                                <strong>Customer Support:</strong> <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a><br>
-                            
-                                            </p>
-                                            <p style="margin: 10px 0; color: #555;">Thank you for choosing Anchorage. We look forward to serving you again!</p>
-                                        </td>
-                                    </tr>
-                                    <tr>
-                                        <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
-                                            <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                        </td>
-                                    </tr>
-                                </table>
-                            </td>
-                        </tr>
-                    </table>
-                </body>
-                </html>
-              `,
-            };
-
-            transporterCOS.sendMail(mailOptions, (error, info) => {
-              if (error) {
-                console.log("Error sending email:", error);
-              } else {
-                console.log("Email sent to: ", details[0].guest_email, " response: ", info.response);
-              }
-            });
-          }
-        } catch (error) {
-          console.log("Error sending mail: ", error);
-        } finally {
-          resolve(results);
-        }
-      })
-      .catch((error) => {
-        console.log("error updating order status", error);
-        reject("Error update order status!");
-      });
+  transporterCOS.sendMail(mailOptions, (error, info) => {
+    if (error) {
+      console.log("Error sending email:", error);
+    } else {
+      console.log("Email sent to: ", order.guest_email, " response: ", info.response);
+    }
   });
 }
 
@@ -1228,6 +1192,7 @@ export async function updateDelayService(delay: string, order_id: string) {
   return new Promise((resolve, reject) => {
     updateDelayModel(delay, order_id)
       .then((results) => {
+        tellStaffOrdersChanged();
         resolve(results);
       })
       .catch((error) => {

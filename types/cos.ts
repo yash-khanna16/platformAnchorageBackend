@@ -39,7 +39,8 @@ export type OrderDetails = {
   created_at: string;
   status: string;
   guest_name: string;
-  guest_email: string;
+  guest_email: string | null;
+  delay: number;
   items: Array<{
     item_id: string;
     name: string;
