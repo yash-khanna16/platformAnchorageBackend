@@ -74,7 +74,7 @@ export async function addMovementService(details: movementDetailsType) {
         .then((conflict) => {
           
           if (conflict.rows.length > 0) {
-            resolve("Conflicting movements!");
+            resolve({ message: "This driver or car already has a trip at that time. Please choose another one." });
           } else {
             addMovementModel(details)
               .then((results) => {

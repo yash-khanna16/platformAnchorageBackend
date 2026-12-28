@@ -27,6 +27,7 @@ import {
   deleteGuestDetails,
   getUpcoming,
   fetchBookingByBookingIdQuery,
+  fetchBookingsFromQuery,
   fetchMealsByDateQuery,
   fetchMealsByBookingIdQuery,
   fetchBookingLogsQuery,
@@ -602,6 +603,11 @@ export async function fetchUpcoming(room: string): Promise<QueryResult<any>> {
   } catch (error) {
     throw error;
   }
+}
+
+export async function fetchBookingsFrom(time: Date) {
+  const result = await pool.query(fetchBookingsFromQuery, [time]);
+  return result.rows;
 }
 
 export async function fetchBookingByBookingId(bookingID: string): Promise<QueryResult<any>> {
