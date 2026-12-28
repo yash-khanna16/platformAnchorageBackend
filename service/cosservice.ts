@@ -1,4 +1,4 @@
-import { isMealOrder } from "../constants";
+import { finalPrice, gstWithin, isMealOrder } from "../constants";
 import {
   addOrderModel,
   deleteItemModel,
@@ -237,6 +237,7 @@ export async function fetchAllItemsService(bookingId: string) {
         }
         return {
           ...item,
+          final_price: finalPrice(item.price),
           bestSeller: isBestSeller,
           ...(isMealAvailable !== undefined && { isMealAvailable }),
         };
@@ -462,6 +463,7 @@ export async function addOrderService(order: orderType) {
                         validateCouponService(order.coupon_id, order.email, order)
                           .then((res) => {
                             order.discount = res.discount;
+                            order.saving = res.saving;
                             placeOrder(order, booking)
                               .then((res) => {
                                 const coupon_usage_id = uuidv4();
@@ -493,6 +495,7 @@ export async function addOrderService(order: orderType) {
                           });
                       } else {
                         order.discount = 0;
+                        order.saving = 0;
                         placeOrder(order, booking)
                           .then((res) => {
                             resolve(res);
@@ -545,14 +548,9 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
           if (!saved) throw new Error(`order ${order.order_id} was saved but could not be read back`);
           const details: OrderDetails[] = [saved];
 
-          // Use the amounts persisted by addOrderModel (the values actually
-          // charged on this order), not a live recomputation - so this stays
-          // correct even if the fee/rate changes after this order was placed.
-          const orderSubtotal = details[0].items.reduce((total, item) => total + item.price * item.qty, 0);
-          const orderPlatformFee = order.platform_fee ?? 0;
-          const orderGst = order.gst ?? 0;
-          const orderPlatformFeeGst = order.platform_fee_gst ?? 0;
-          const orderTotal = orderSubtotal - order.discount + orderGst + orderPlatformFeeGst + orderPlatformFee;
+          // The email shows the same final prices as the menu and the cart.
+          const orderSubtotal = details[0].items.reduce((total, item) => total + finalPrice(item.price) * item.qty, 0);
+          const orderSaving = order.saving ?? 0;
 
           const mailOptions = {
             from: process.env.COS_EMAIL,
@@ -611,7 +609,7 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
                                                             .map(
                                                               (item) => `
                                                               <li style="margin: 10px 0;">
-                                                                  <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
+                                                                  <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${finalPrice(item.price)}
                                                                   <br>
                                                                   <em>${item.description}</em>
                                                               </li>
@@ -624,15 +622,9 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
                                               <tr>
                                                 <td style="padding: 20px 20px 20px 20px;">
                                                   <strong>Order SubTotal:</strong> ₹${orderSubtotal}<br>
-                                                              <strong>Discount:</strong> ₹${order.discount}<br>
-                                                              <strong>Taxes and Other Charges:</strong> ₹${orderGst + orderPlatformFeeGst + orderPlatformFee}<br>
-                                                              &nbsp;&nbsp;&nbsp;&nbsp;GST on food (5%): ₹${orderGst}<br>
-                                                              ${
-                                                                orderPlatformFee > 0 ?
-                                                                `&nbsp;&nbsp;&nbsp;&nbsp;Platform Fee: ₹${orderPlatformFee}<br>
-                                                              &nbsp;&nbsp;&nbsp;&nbsp;GST on Platform Fee (5%): ₹${orderPlatformFeeGst}<br>`:''
-                                                              }
-                                                              <strong>Order Total:</strong> ₹${orderTotal}<br>
+                                                              <strong>Discount:</strong> ₹${orderSaving}<br>
+                                                              <strong>Order Total:</strong> ₹${orderSubtotal - orderSaving}<br>
+                                                              <strong>GST (5%) included:</strong> ₹${order.gst ?? 0}<br>
                                                 </td>
                                               </tr>
                                               ${!isMealOrder(details[0].items) ? `<tr>
@@ -1030,7 +1022,7 @@ async function sendDeliveredEmail(orderid: string) {
                                         .map(
                                           (item) => `
                                           <li style="margin: 10px 0;">
-                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
+                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${finalPrice(item.price)}
                                               <br>
                                               <em>${item.description}</em>
                                           </li>
@@ -1267,11 +1259,13 @@ export async function fetchAllCouponsService(email: string) {
   });
 }
 
+// `saving` is what the coupon takes off the final price. `discount` is the same amount
+// before GST, which is how orders are stored.
 export async function validateCouponService(
   coupon_id: string,
   email: string,
   cart: orderType
-): Promise<{ discount: number; freeItems: { item_id: string; qty: number }[] }> {
+): Promise<{ discount: number; saving: number; freeItems: { item_id: string; qty: number }[] }> {
   return new Promise(async (resolve, reject) => {
     try {
       console.log("fetching details of coupon_id: ", coupon_id);
@@ -1349,35 +1343,35 @@ export async function validateCouponService(
       if (coupon.coupon_type === "free_item") {
         const freeItems: FreeItem[] = await fetchCouponFreeItemsModel(coupon.coupon_id);
         let discount = 0;
-        const updatedFreeItems: FreeItem[] = [];
-
-        console.log("free item: ", freeItems);
+        let saving = 0;
+        const updatedFreeItems: (FreeItem & { final_price: number })[] = [];
 
         freeItems.forEach((freeItem) => {
-          updatedFreeItems.push({ ...freeItem });
+          const final_price = finalPrice(freeItem.price);
+          updatedFreeItems.push({ ...freeItem, final_price });
           discount += freeItem.price * freeItem.qty;
+          saving += final_price * freeItem.qty;
         });
 
-        resolve({ discount: discount, freeItems: updatedFreeItems });
-        console.log("hello: ", { discount: discount, freeItems: updatedFreeItems });
+        resolve({ discount, saving, freeItems: updatedFreeItems });
         return;
       } else if (coupon.coupon_type === "flat_discount") {
-        resolve({ discount: Number(coupon.discount_value), freeItems: [] });
+        const cartTotal = await calculateCartValue(cart);
+        const saving = Math.min(Number(coupon.discount_value), cartTotal);
+        resolve({ discount: saving - gstWithin(saving), saving, freeItems: [] });
         return;
       } else if (coupon.coupon_type === "percentage_discount" && coupon.percentage_discount) {
         const cartTotal = await calculateCartValue(cart);
-        let discount = 0;
+        let saving = (cartTotal * coupon.percentage_discount) / 100;
 
         if (coupon.max_discount) {
-          discount = Math.min(coupon.max_discount, (cartTotal * coupon.percentage_discount) / 100);
-        } else {
-          discount = (cartTotal * coupon.percentage_discount) / 100;
+          saving = Math.min(coupon.max_discount, saving);
         }
 
-        resolve({ discount: discount, freeItems: [] });
+        saving = Math.round(saving);
+        resolve({ discount: saving - gstWithin(saving), saving, freeItems: [] });
         return;
       } else {
-        console.log("here here");
         reject({ message: "Invalid Coupon" });
         return;
       }
@@ -1427,6 +1421,7 @@ async function checkCartConstraints(coupon: Coupon, cart: orderType): Promise<nu
   }
 }
 
+// The total the guest sees in the cart, so with GST.
 async function calculateCartValue(cart: orderType): Promise<number> {
   try {
     let cartTotal = 0;
@@ -1436,7 +1431,7 @@ async function calculateCartValue(cart: orderType): Promise<number> {
     cart.items.forEach((cartItem) => {
       const matchedItem = itemsResult.find((dbItem) => dbItem.item_id === cartItem.item_id);
       if (matchedItem) {
-        cartTotal += matchedItem.price * cartItem.qty;
+        cartTotal += finalPrice(matchedItem.price) * cartItem.qty;
       }
     });
     return cartTotal;

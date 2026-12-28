@@ -25,9 +25,8 @@ export type orderType = {
   coupon_id: string;
   email: string;
   discount: number;
-  platform_fee?: number;
+  saving?: number; // the discount with its GST: what the guest really saves
   gst?: number;
-  platform_fee_gst?: number;
 };
 
 
