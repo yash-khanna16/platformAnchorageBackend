@@ -5,6 +5,7 @@ import cors from "cors";
 import bcrypt, { hash } from "bcrypt";
 import guestRoutes from "./routes/guestroutes";
 import { loginAdmin } from "./controllers/guestcontroller";
+import { restoreWelcomeEmails } from "./service/guestservice";
 import { requireSuperadmin, verifyAdmin } from "./middlewares/middleware";
 import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
@@ -40,6 +41,11 @@ initializeSocket(server); // Initialize Socket.IO with the server
 server.listen(port, () => {
   console.log(`Server is running on port: http://localhost:${port}`);
 });
+
+// While a release is tested beside the live server, only the live one sends emails.
+if (!process.env.TRIAL) {
+  restoreWelcomeEmails().catch((error) => console.error("Error restoring welcome emails:", error));
+}
 // app.get("/abc",async function(req:Request,res:Response){
 //     const {password}=req.body;
 //     const hashPassword=await bcrypt.hash(password,10);

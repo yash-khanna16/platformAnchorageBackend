@@ -176,6 +176,12 @@ export const getUpcoming = `
 
 export const fetchBookingByBookingIdQuery = `  SELECT * FROM bookings WHERE booking_id = $1 UNION SELECT * FROM logs WHERE booking_id = $1;`;
 
+export const fetchBookingsFromQuery = `
+  SELECT bookings.*, bookings.guest_email AS email, ${guestDetailColumns("bookings", "guests")}
+  FROM bookings LEFT JOIN guests ON bookings.guest_email = guests.email
+  WHERE bookings.checkin > $1 AND bookings.guest_email IS NOT NULL;
+`;
+
 export const insertMealByBookingID = `INSERT INTO meals (booking_id, date, breakfast_veg, breakfast_nonveg, lunch_veg, lunch_nonveg, dinner_veg, dinner_nonveg) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
 
 export const fetchMealsByDateQuery = `

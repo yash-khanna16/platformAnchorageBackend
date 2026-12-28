@@ -153,7 +153,7 @@ export const editBooking = (req: Request, res: Response): void => {
         res.status(200).send({ message: "Edited Successfully!" });
       })
       .catch((error) => {
-        if (error === "room is booked for the given range cant change the checkout date") {
+        if (error === "room is booked for the given range can't change the checkout date") {
           res.status(401).send({ message: "Room not available for the given checkout" });
         } else if (error === "Error changing the guest details") {
           res.status(402).send({ message: error });
