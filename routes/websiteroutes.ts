@@ -18,4 +18,7 @@ websiteAdminRoutes.get("/fetchWebsiteBookings", controller.fetchWebsiteBookings)
 websiteAdminRoutes.get("/fetchWebsiteSettings", controller.fetchWebsiteSettings);
 websiteAdminRoutes.post("/saveWebsiteSettings", controller.saveWebsiteSettings);
 websiteAdminRoutes.post("/switchWebsite", controller.switchWebsite);
+websiteAdminRoutes.get("/fetchCompanies", controller.fetchCompanies);
+websiteAdminRoutes.post("/saveCompany", controller.changeCompany);
+websiteAdminRoutes.post("/removeCompany", controller.dropCompany);
 websiteAdminRoutes.post("/cancelWebsiteBooking", askOwnPassword("/api/admin/website/cancelWebsiteBooking", "bookingcode"), controller.cancelWebsiteBooking);

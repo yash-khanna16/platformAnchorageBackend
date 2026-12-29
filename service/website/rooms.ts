@@ -104,14 +104,14 @@ const lastDay = ({ now, house }: Stock) => addDays(dayOf(now), house.limits.days
 // The first page and the calendar.
 export function start(stock: Stock) {
   const { now, house, settings } = stock;
-  const { name, phone, email, address, company, website, site, times, limits } = house;
+  const { name, since, fullName, phone, email, address, company, website, site, times, limits } = house;
   const types = onSale(stock);
   const first = tonight(now, times);
   const last = lastDay(stock);
   const nights = nightsOf(first, addDays(last, limits.nights));
   return {
     open: isOpen(stock),
-    house: { name, phone, email, address, company, website, site, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
+    house: { name, since, fullName, phone, email, address, company, website, site, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
     arrivals: arrivals(times),
     limits,
     today: dayOf(now),

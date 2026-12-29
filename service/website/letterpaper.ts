@@ -30,9 +30,10 @@ export const facts = (list: Fact[]) => {
 export const foot = (lines: string[]) => `<div style="margin:28px 0 0;padding:10px 0 0;border-top:${LINE};font-size:15px">${lines.map(p).join("")}</div>`;
 
 // Guests see the flag and the name on top. The desk knows where it works.
-const masthead = ({ website, name }: House) =>
+const masthead = ({ website, name, since }: House) =>
   `<table ${TABLE}><tr><td valign="top"><img src="${esc(website)}/mark.png" alt="" width="50" height="89" style="display:block"></td>` +
-  `<td valign="top" style="padding:21px 0 0 16px;font-size:21px;line-height:26px;${TITLES}">${esc(name)}</td></tr></table>`;
+  `<td valign="top" style="padding:${since ? 13 : 21}px 0 0 16px;font-size:23px;line-height:26px;${TITLES}">${esc(name)}` +
+  `${since ? `<br><span style="font-family:'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:20px;color:${QUIET}">Since ${since}</span>` : ""}</td></tr></table>`;
 
 export const page = (body: string, house?: House) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light"></head>

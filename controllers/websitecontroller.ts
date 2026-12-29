@@ -4,6 +4,7 @@
 // `ok: false` and a `reason`. 400 means the request itself is broken, 500 that we failed.
 import type { Request } from "express";
 import { answer } from "./orderingcontroller";
+import { readCompanies, removeCompany, saveCompany } from "../service/brand";
 import { BadInput } from "../service/ordering/errors";
 import { isRealEmail } from "../service/ordering/mail";
 import { book, cancelAsDesk, cancelAsGuest, findBooking, listBookings, NewBooking, openBooking } from "../service/website/bookings";
@@ -108,7 +109,13 @@ const limited = async (what: string, most: number, minutes: number, req: Request
   return wait ? { ok: false, reason: "wait", minutes: wait } : work();
 };
 
-export const siteStart = answer(async () => start(await readStock()));
+export const siteStart = answer(async () => {
+  const companies = readCompanies().catch((error) => {
+    console.error("The website does without the companies:", error);
+    return [];
+  });
+  return { ...start(await readStock()), companies: (await companies).map(({ name, logo }) => ({ name, logo })) };
+});
 
 export const siteRooms = answer(async ({ query }) => {
   const stock = await readStock();
@@ -153,6 +160,9 @@ export const fetchWebsiteBookings = answer(() => listBookings());
 export const fetchWebsiteSettings = answer(() => readForStaff());
 export const saveWebsiteSettings = answer((req) => saveSettings(req.body));
 export const switchWebsite = answer((req) => switchBookings(req.body?.open));
+export const fetchCompanies = answer(() => readCompanies());
+export const changeCompany = answer((req) => saveCompany(req.body ?? {}));
+export const dropCompany = answer((req) => removeCompany(req.body?.id));
 export const cancelWebsiteBooking = answer(async ({ headers }) => {
   await cancelAsDesk(codeOf(headers.bookingcode));
   return listBookings();

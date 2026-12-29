@@ -25,13 +25,16 @@ export type Site = {
   meals?: Photo & { title: string; times: [meal: string, time: string][] };
   where?: Photo & { near: [place: string, distance: string][]; map: string };
   companies?: Photo;
+  numbers?: [what: string, number: string][]; // next to the year it began, such as "Stays in 2026"
   rules: string[]; // {checkIn} and {checkOut} stand for the times
   software?: boolean; // only the maker of this software has a page about it
 };
 type Photo = { photo: string; alt: string };
 
 export type House = {
-  name: string;
+  name: string; // the short one, with the year from the setting "brand": the login page of the staff app shows both too
+  since?: number;
+  fullName?: string; // as on the map
   sender: string; // short, as the sender of emails
   phone: string;
   email?: string; // for guests, on the contact page
@@ -46,9 +49,10 @@ export type House = {
 };
 
 export async function readHouse(db: Pick<PoolClient, "query"> = pool): Promise<House> {
-  const { rows } = await db.query("SELECT value FROM settings WHERE key = 'house'");
-  if (!rows[0]) throw new Error("The facts about this guesthouse are missing. Run migrations/2026-12-29_this_guesthouse.sql.");
-  return rows[0].value;
+  const { rows } = await db.query("SELECT key, value FROM settings WHERE key IN ('house', 'brand')");
+  const [house, brand] = ["house", "brand"].map((key) => rows.find((row) => row.key === key)?.value);
+  if (!house) throw new Error("The facts about this guesthouse are missing. Run migrations/2026-12-29_this_guesthouse.sql.");
+  return { ...house, ...brand, fullName: house.name };
 }
 
 // For the desk: "3 guests, 1 extra mattress". `rooms`: how many guests sleep in each.

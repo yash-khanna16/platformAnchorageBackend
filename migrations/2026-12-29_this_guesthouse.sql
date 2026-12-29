@@ -1,5 +1,6 @@
 -- The facts about this guesthouse for its website and the emails about bookings, and what the
 -- website sells. Another guesthouse with this software gets its own version of this file.
+-- The short name and the year it began are in the setting "brand", see 2026-12-30_companies.sql.
 -- Safe to run more than once: what is already there stays.
 BEGIN;
 INSERT INTO settings (key, value) VALUES ('house', '{
@@ -17,7 +18,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "taxes": [{ "upTo": 7500, "percent": 5 }, { "percent": 18 }],
   "limits": { "rooms": 3, "nights": 30, "daysAhead": 180, "openBookings": 2 },
   "site": {
-    "title": "Captain Vishal Khanna’s Anchorage, guest house in Vasant Kunj, Delhi",
+    "title": "CVK Anchorage, guest house in Vasant Kunj, Delhi",
     "headline": "Drop anchor in Delhi.",
     "line": "A guest house in Vasant Kunj, 10 km from the airport.",
     "about": "Guest house in Vasant Kunj, 10 km from Delhi airport. Book online, pay when you arrive.",
@@ -43,6 +44,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
       "map": "https://www.google.com/maps/search/?api=1&query=Captain+Vishal+Khanna%27s+Anchorage%2C+A-21+Shanti+Kunj+Extension%2C+Church+Road%2C+Vasant+Kunj%2C+New+Delhi+110070"
     },
     "companies": { "photo": "dining", "alt": "The dining hall" },
+    "numbers": [["Stays in 2026", "5,000+"], ["Companies", "30+"]],
     "rules": [
       "Check-in from {checkIn}, check-out until {checkOut}.",
       "Every guest shows a photo ID: Aadhaar, passport or driving licence.",

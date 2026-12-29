@@ -103,6 +103,9 @@ export const websiteRules: Record<string, Rule> = {
   "/fetchWebsiteSettings": quiet("bookings"),
   "/saveWebsiteSettings": logged("bookings"),
   "/switchWebsite": logged("bookings"),
+  "/fetchCompanies": quiet("bookings"),
+  "/saveCompany": logged("bookings"),
+  "/removeCompany": logged("bookings"),
   "/cancelWebsiteBooking": deleting("bookings"),
 };
 
