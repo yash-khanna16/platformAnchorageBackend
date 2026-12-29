@@ -289,6 +289,8 @@ export async function editBookingData(bookingData: {
   guestId: string;
   // The room the form was opened with. Older pages don't send it.
   originalRoom?: string;
+  // The desk was warned that the new room is full for some of the time, and moves the guest anyway.
+  fullRoomAccepted?: boolean;
 }): Promise<void> {
   bookingData.checkin = new Date(bookingData.checkin);
   bookingData.checkout = new Date(bookingData.checkout);
@@ -317,7 +319,8 @@ export async function editBookingData(bookingData: {
     await lockRoom(bookingData.room, client);
     const stay = { room: bookingData.room, checkin: changedRooms ? now : bookingData.checkin, checkout: bookingData.checkout };
     const others = (await findConflict(stay, client)).rows.filter((other: any) => other.booking_id !== bookingData.bookingId);
-    if (roomIsFull(stay, others, newRoom ? undefined : stored)) {
+    const accepted = newRoom && bookingData.fullRoomAccepted === true;
+    if (!accepted && roomIsFull(stay, others, newRoom ? undefined : stored)) {
       throw new BookingRefused("Four guests already share this room for some of this time.");
     }
 
@@ -421,6 +424,11 @@ export async function fetchMigrationRooms(
             room: currentRoom.room,
             max_people: status,
             conflicts,
+            // The page warns before a guest is moved into this room.
+            full: roomIsFull(
+              formData,
+              conflicts.filter((other: any) => other.booking_id !== formData.booking_id)
+            ),
           };
         })
       )
