@@ -37,8 +37,8 @@ const esc = (text: unknown) =>
 
 const p = (html: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:23px">${html}</p>`;
 const link = (url: string, text: string) => `<a href="${esc(url)}" style="color:#B91C1C">${text}</a>`;
-const button = (url: string, text: string) =>
-  `<p style="margin:0 0 14px"><a href="${esc(url)}" style="display:block;background:#DC2626;color:#FFFFFF;font-size:16px;line-height:22px;font-weight:bold;text-align:center;text-decoration:none;padding:14px;border-radius:12px">${text}</a></p>`;
+const button = (url: string, text: string, colour = "#DC2626") =>
+  `<p style="margin:0 0 14px"><a href="${esc(url)}" style="display:block;background:${colour};color:#FFFFFF;font-size:16px;line-height:22px;font-weight:bold;text-align:center;text-decoration:none;padding:14px;border-radius:12px">${text}</a></p>`;
 
 const page = (body: string) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -117,6 +117,28 @@ export async function sendThankYouEmail(to: string, booking_id: string) {
         p(`The story of our founders is on YouTube: ${link(VIDEO, "watch the podcast")}.`) +
         p("On your next stay, your last order is one tap away.") +
         p("Team Anchorage")
+    ),
+  });
+}
+
+// For staff: a link to choose the password of their login. `kind` says how it came about.
+export async function sendPasswordLink(to: string, name: string, link: string, kind: "invitation" | "new" | "forgotten") {
+  const { host } = new URL(link);
+  const words = {
+    invitation: [`You can now use the staff app at ${host}. Choose a password to start.`, "The link works once, within 7 days.", "Not expecting this? You can ignore this email."],
+    new: ["Your manager sent you this link. Choose a new password to sign in again.", "The link works once, within 7 days.", ""],
+    forgotten: [`Choose a new password for the staff app at ${host}.`, "The link works once, within 1 hour.", "You didn't ask for this? You can ignore this email. Your old password still works."],
+  }[kind];
+  await stayMail.sendMail({
+    from: sender(process.env.NODE_MAIL_FROM_EMAIL),
+    to,
+    subject: kind === "invitation" ? `Your login for ${host}` : `Choose a new password for ${host}`,
+    html: page(
+      p(name ? `Hello ${esc(name)},` : "Hello,") +
+        p(words[0]) +
+        button(link, "Choose a password", "#0B6BCB") +
+        p(words[1]) +
+        (words[2] ? p(words[2]) : "")
     ),
   });
 }

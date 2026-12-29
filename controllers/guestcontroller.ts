@@ -1,11 +1,9 @@
 import { Request, Response } from "express";
-import { staffFromToken } from "../middlewares/stafftoken";
 import { countOpenLowRatings, markFollowedUp, ratedFrom } from "../service/ordering/lowratings";
 import AWS from "aws-sdk";
 import {
   getGuests,
   searchGuests,
-  getAdmin,
   addGuests,
   getRoomResv,
   addBookingData,
@@ -30,6 +28,7 @@ import {
   fetchAllRoomsService,
   BookingRefused,
 } from "../service/guestservice";
+import { guestDetailsFor } from "../service/staff/access";
 
 export const getAllGuests = (req: Request, res: Response): void => {
   try {
@@ -50,34 +49,11 @@ export const searchAllGuests = (req: Request, res: Response): void => {
   try {
     searchGuests()
       .then((results) => {
-        res.status(200).send(results);
+        res.status(200).send(guestDetailsFor(res.locals.staff, results));
       })
       .catch((error) => {
         if (error === "No such guest present") {
           res.status(401).send({ message: "No such guest present" });
-        } else {
-          res.status(500).send({ message: "internal server error" });
-        }
-      });
-  } catch (error) {
-    res.status(400).send({ message: "There is some error encountered!" });
-    console.log("error: ", error);
-  }
-};
-
-export const loginAdmin = (req: Request, res: Response): void => {
-  const adminId = req.headers["email"] as string;
-  const password = req.headers["password"] as string;
-  try {
-    getAdmin(adminId, password)
-      .then((token) => {
-        res.status(200).send({ token: token });
-      })
-      .catch((error) => {
-        console.log(error);
-        // The same words for both, so that nobody can find out who has a login.
-        if (error === "Admin not found" || error === "Incorrect password") {
-          res.status(401).send({ message: "Wrong email or password" });
         } else {
           res.status(500).send({ message: "internal server error" });
         }
@@ -425,7 +401,7 @@ export const followUpLowRating = async (req: Request, res: Response) => {
   const rated = ratedFrom(req.body?.rated);
   if (!rated || typeof req.body.done !== "boolean") return res.status(400).send({ message: "Something went wrong, Please try again!" });
   try {
-    const found = await markFollowedUp(rated, req.body.done, staffFromToken(req.headers.token)?.email ?? "");
+    const found = await markFollowedUp(rated, req.body.done, res.locals.staff.email);
     res.status(found ? 200 : 404).send({ message: found ? "Saved" : "This rating is no longer there." });
   } catch (error) {
     console.error("Error marking a low rating:", error);

@@ -4,9 +4,8 @@
 //
 //   node scripts/smoke-meals.mjs http://localhost:8001
 //
-// It signs itself in with JWT_SECRET_KEY, so run it where the server's settings are.
-import { createRequire } from "node:module";
-const jwt = createRequire(import.meta.url)("jsonwebtoken");
+// It signs in as somebody with full access, so run it where the server's settings are.
+import { readLogins, tokenFor } from "./check-login.mjs";
 
 const base = process.argv[2] ?? "http://localhost:8000";
 let failed = 0;
@@ -19,7 +18,12 @@ const read = async (path, headers) => {
   return { status: res.status, data: res.ok ? await res.json() : null };
 };
 
-const token = jwt.sign({ email: "smoke-test", role: "admin" }, process.env.JWT_SECRET_KEY, { expiresIn: "5m" });
+const owner = (await readLogins()).find(({ access }) => access.includes("full"));
+if (!owner) {
+  console.log("FAIL  nobody has full access, so the staff login cannot be checked");
+  process.exit(1);
+}
+const token = tokenFor(owner);
 const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // today in India
 
 const closed = await read("/api/admin/meals/fetchDay", { day });

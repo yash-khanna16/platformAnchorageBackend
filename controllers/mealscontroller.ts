@@ -1,7 +1,6 @@
 // The daily meal list: the front desk under /api/admin/meals, guests at the buffet under
 // /api/ordering/meal, and caretakers under /api/meals.
 import { Request, Response } from "express";
-import { staffFromToken } from "../middlewares/stafftoken";
 import { askDesk, come, mealNow, readAnswer, stopAsking, undoCome } from "../service/meals/buffet";
 import { LateTick, readToday, saveTicks } from "../service/meals/caretaker";
 import { answerRequest, readDesk, readNews, setCame, setPlates, tellKitchen, untellKitchen } from "../service/meals/desk";
@@ -34,24 +33,24 @@ const platesIn = (one: any) => ({ booking_id: text(one?.booking_id, "The guest")
 
 // ---- The front desk
 
-const by = (req: Request) => staffFromToken(req.headers.token)?.email ?? "staff";
+const by = (res: Response): string => res.locals.staff.email;
 
 export const fetchDay = answer((req) => readDesk(dayIn(req.headers.day)));
 export const fetchNews = answer(() => readNews());
 export const plates = answer(({ body }) =>
   setPlates(dayIn(body?.day), listOf(body?.plates, "The plates", (one) => ({ ...platesIn(one), meal: mealIn(one?.meal) })))
 );
-export const informed = answer((req) => {
+export const informed = answer((req, res) => {
   const { day, meal, informed, seen } = req.body ?? {};
   return yesOrNo(informed, "The tick")
-    ? tellKitchen(dayIn(day), mealIn(meal), listOf(seen, "The plates", platesIn), by(req))
+    ? tellKitchen(dayIn(day), mealIn(meal), listOf(seen, "The plates", platesIn), by(res))
     : untellKitchen(dayIn(day), mealIn(meal));
 });
-export const came = answer((req) => {
+export const came = answer((req, res) => {
   const { day, meal, booking_id, came } = req.body ?? {};
-  return setCame(dayIn(day), mealIn(meal), text(booking_id, "The guest"), yesOrNo(came, "The tick"), by(req));
+  return setCame(dayIn(day), mealIn(meal), text(booking_id, "The guest"), yesOrNo(came, "The tick"), by(res));
 });
-export const answerGuest = answer((req) => answerRequest(text(req.body?.id, "The question"), yesOrNo(req.body?.add, "The answer"), by(req)));
+export const answerGuest = answer((req, res) => answerRequest(text(req.body?.id, "The question"), yesOrNo(req.body?.add, "The answer"), by(res)));
 
 // ---- Guests
 

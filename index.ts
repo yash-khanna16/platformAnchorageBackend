@@ -2,17 +2,18 @@ import bodyParser from "body-parser";
 import express, { Request, Response } from "express";
 const cookieParser = require("cookie-parser");
 import cors from "cors";
-import bcrypt, { hash } from "bcrypt";
 import guestRoutes from "./routes/guestroutes";
-import { loginAdmin } from "./controllers/guestcontroller";
+import { loginAdmin } from "./controllers/staffcontroller";
 import { restoreWelcomeEmails } from "./service/guestservice";
-import { requireSuperadmin, verifyAdmin } from "./middlewares/middleware";
+import { gate, guestRules, mealRules, orderRules, reportRules, tripRules } from "./service/staff/access";
+import { signedIn } from "./service/staff/login";
 import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
 import { deskMealRoutes } from "./routes/mealroutes";
 import orderingroutes from "./routes/orderingroutes";
+import staffRoutes from "./routes/staffroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
 import { startSorryEmails } from "./service/ordering/lowratings";
@@ -61,35 +62,14 @@ if (!process.env.TRIAL) {
 //     res.send("password mil gya :)");
 // })
 
-// Creating staff logins is superadmin only. This route used to be open to anyone.
-app.post("/createlogin", verifyAdmin, requireSuperadmin, async (req: Request, res: Response) => {
-  const data = req.body; // Assuming req.body is an array of objects
-  const insertions = [];
-
-  for (const item of data) {
-    const email = item.email;
-    const password = item.password;
-    const role = item.role;
-
-    const pwd = await hash(password, 10);
-
-    try {
-      const result = await pool.query("INSERT INTO admin (email,password,role) values ($1, $2, $3)", [email, pwd, role]);
-      insertions.push({ email, message: `Admin added for email: ${email} and role: ${role} ` });
-    } catch (error) {
-      insertions.push({ email, message: "Internal Server Error!" });
-    }
-  }
-
-  res.send(insertions);
-});
 app.get("/loginAdmin", loginAdmin);
 
-app.use("/api/admin/cos", verifyAdmin, cosAdminRoutes);
-app.use("/api/admin/meals", verifyAdmin, deskMealRoutes);
-app.use("/api/admin", verifyAdmin, guestRoutes);
-app.use("/api/analytics", verifyAdmin, analyticsroutes);
-app.use("/api/movement", verifyAdmin, movementroutes);
+app.use("/api/staff", staffRoutes);
+app.use("/api/admin/cos", signedIn, gate(orderRules), cosAdminRoutes);
+app.use("/api/admin/meals", signedIn, gate(mealRules), deskMealRoutes);
+app.use("/api/admin", signedIn, gate(guestRules), guestRoutes);
+app.use("/api/analytics", signedIn, gate(reportRules), analyticsroutes);
+app.use("/api/movement", signedIn, gate(tripRules), movementroutes);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
 
