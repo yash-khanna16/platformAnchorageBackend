@@ -69,8 +69,11 @@ export const fetchOrderQuery = ordersQuery("WHERE orders.order_id = $1");
 
 export const fetchOrderStatusQuery = `SELECT status FROM orders WHERE order_id = $1;`;
 
-// Only moves the order if it is still in one of the states in $3.
-export const updateOrderStatusQuery = `UPDATE orders SET status = $1 WHERE order_id = $2 AND status::text = ANY($3::text[]) RETURNING order_id;`;
+// Only moves the order if it is still in one of the states in $3. $4 is the new status again.
+export const updateOrderStatusQuery = `UPDATE orders SET status = $1,
+    accepted_at = CASE WHEN $4::text = 'Accepted' THEN now() ELSE accepted_at END,
+    delivered_at = CASE WHEN $4::text = 'Delivered' THEN now() ELSE delivered_at END
+  WHERE order_id = $2 AND status::text = ANY($3::text[]) RETURNING order_id;`;
 
 export const updateItemQuery = `UPDATE items SET name = $1, description = $2, price = $3, type = $4, category_id = $5, available = $6, time_to_prepare = $7, base_price = $9 WHERE item_id = $8;`;
 
@@ -221,6 +224,7 @@ SELECT
   i.time_to_prepare AS free_item_time_to_prepare,
   i.base_price AS free_item_base_price,
   cir.item_id AS restricted_item_id,
+  cir.qty AS restricted_item_qty,
   ir.name AS restricted_item_name, -- Item name from items table for applicable_items
   ccr.category_id AS restricted_category_id,
   cat.category AS restricted_category_name, -- Category name from category table for applicable_category

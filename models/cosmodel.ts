@@ -1,5 +1,5 @@
 import pool, { withTransaction } from "../db";
-import { GST_RATE, PLATFORM_FEE, isMealOrder } from "../constants";
+import { finalPrice, gstOn } from "../constants";
 import { convertUTCToIST } from "../service/guestservice";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, orderType } from "../types/cos";
 import {
@@ -133,22 +133,16 @@ export async function addOrderModel(orderDetails: orderType) {
     const itemsResult = await fetchItemsModel(itemIds);
     const items: itemDetailsType[] = itemsResult;
 
-    // Compute the platform fee and GST charged on this order at the time it's
-    // placed, and persist them on the order row (rather than recomputing them
-    // live wherever the order is displayed later). That way, if the fee or
-    // rate changes in the future, historical orders keep showing what was
-    // actually charged instead of being silently reinterpreted at today's rate.
-    const subtotal = orderDetails.items.reduce((sum, item) => {
+    // The GST charged is saved on the order, so an old order keeps showing what was
+    // really paid even if the rate changes later. `saving` is the coupon's worth with
+    // GST and `discount` is without, so the difference is the GST it takes off.
+    const discount = orderDetails.discount || 0;
+    const gstOff = (orderDetails.saving ?? discount) - discount;
+    const gst = orderDetails.items.reduce((sum, item) => {
       const itemDetails = items.find(i => i.item_id === item.item_id);
-      return sum + (itemDetails?.price || 0) * item.qty;
-    }, 0);
-    const platformFee = isMealOrder(orderDetails.items) ? 0 : PLATFORM_FEE;
-    const gst = Math.round((subtotal - (orderDetails.discount || 0)) * GST_RATE);
-    const platformFeeGst = Math.round(platformFee * GST_RATE);
-
-    orderDetails.platform_fee = platformFee;
+      return sum + gstOn(itemDetails?.price || 0) * item.qty;
+    }, 0) - gstOff;
     orderDetails.gst = gst;
-    orderDetails.platform_fee_gst = platformFeeGst;
 
     // Insert order into the orders table
     const result = await pool.query(addOrderQuery, [
@@ -159,9 +153,9 @@ export async function addOrderModel(orderDetails: orderType) {
       orderDetails.status,
       orderDetails.discount,
       orderDetails.delay,
-      platformFee,
+      0, // no platform fee any more; orders from before still have theirs
       gst,
-      platformFeeGst,
+      0,
     ]);
 
     const order_id = result.rows[0].order_id;
@@ -267,6 +261,7 @@ export async function fetchOrderByBookingIdModel(bookingId: string) {
         itemDescription: description,
         itemQty: qty,
         itemPrice: price,
+        itemFinalPrice: finalPrice(Number(price)),
         itemType: type,
         itemCategory: category
       });
@@ -300,7 +295,7 @@ export async function fetchAllOrdersModel() {
 // Returns false if the order is gone or not in one of the states in `from`.
 export async function updateOrderStatusModel(orderid: string, status: string, from: string[]): Promise<boolean> {
   try {
-    const result = await pool.query(updateOrderStatusQuery, [status, orderid, from]);
+    const result = await pool.query(updateOrderStatusQuery, [status, orderid, from, status]);
     return result.rowCount === 1;
   } catch (error) {
     console.error("Error updating order status", error);

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { addOrder, deleteItem, deleteOrder, fetchAllItems, fetchAllOrders, putItem, updateDelay, updateItem, updateOrderStatus, updateCategory, fetchAllCouponsAdmin, addCoupon, deleteCoupon, updateCoupon, fetchBookingDataForRoom } from "../controllers/coscontroller";
+import { fetchOrderingSettings, putOrderingSettings, saveDayAndNight } from "../controllers/orderingcontroller";
 const router = Router();
 
 
@@ -18,5 +19,8 @@ router.post("/deleteCoupon", deleteCoupon)
 router.post("/updateCoupon", updateCoupon)
 router.get("/getBookingDetailsForRoom",fetchBookingDataForRoom)
 router.post("/addOrder", addOrder)
+router.get("/fetchOrderingSettings", fetchOrderingSettings)
+router.post("/saveOrderingSettings", putOrderingSettings)
+router.post("/saveDayAndNight", saveDayAndNight)
 
 export default router;

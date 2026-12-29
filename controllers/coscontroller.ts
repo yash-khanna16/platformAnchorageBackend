@@ -1,3 +1,4 @@
+import { BadInput } from "../service/ordering/errors";
 import { Request, Response } from "express";
 import {
   addOrderService,
@@ -319,6 +320,7 @@ export const addCoupon = async (req: Request, res: Response) => {
     const result = await addCouponAdminService(couponData);
     res.status(200).send(result);
   } catch (error) {
+    if (error instanceof BadInput) return res.status(400).send({ message: error.message });
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
 };
@@ -353,6 +355,7 @@ export const updateCoupon = async (req: Request, res: Response) => {
     const result = await updateCouponAdminService(couponData);
     res.status(200).send(result);
   } catch (error) {
+    if (error instanceof BadInput) return res.status(400).send({ message: error.message });
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
 };

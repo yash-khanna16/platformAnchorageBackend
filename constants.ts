@@ -1,13 +1,13 @@
-// Single source of truth for order pricing constants so a future change
-// (e.g. another platform fee increase) only has to happen in one place
-// and is automatically reflected in confirmation emails, PDFs, and the
-// analytics profit calculation.
-export const PLATFORM_FEE = 15;
-export const GST_RATE = 0.05;
+// Single source of truth for what a guest pays. `price` in the items table is before
+// GST. GST is rounded to whole rupees on each unit, so the menu, the cart, the saved
+// order and the emails always add up to the same total.
+const GST_PERCENT = 5;
+export const gstOn = (amount: number): number => Math.round((amount * GST_PERCENT) / 100);
+export const finalPrice = (price: number): number => Number(price) + gstOn(price); // pg can hand prices over as text
+// The GST that is already inside an amount.
+export const gstWithin = (amount: number): number => Math.round((amount * GST_PERCENT) / (100 + GST_PERCENT));
 
-// Item IDs that are exempt from the platform fee (meal-plan items).
-// Kept as a helper here so analytics can apply the same exemption rule
-// as order placement/emails without re-deriving it from scratch.
+// The meals that are included in a stay.
 export function getMealItemIds(): string[] {
   return [
     process.env.BREAKFAST_VEG_ID,

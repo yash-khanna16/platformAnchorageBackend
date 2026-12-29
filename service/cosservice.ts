@@ -1,4 +1,4 @@
-import { isMealOrder } from "../constants";
+import { finalPrice, gstWithin, isMealOrder } from "../constants";
 import {
   addOrderModel,
   deleteItemModel,
@@ -53,7 +53,10 @@ import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
 import jwt from "jsonwebtoken";
-import { couponPendingQueue } from "./priorityqueue";
+import { sendOrderEmail } from "./ordering/mail";
+import { planCheckInEmail } from "./ordering/followups";
+import { checkCoupon, indiaDay } from "./ordering/coupons";
+import { BadInput } from "./ordering/errors";
 import {
   fetchBookingDataForRoomModal,
   fetchMealsByBookingIdAnDateModel as fetchMealsByBookingIdAndDateModel,
@@ -67,8 +70,6 @@ import { fetchMealsByBookingId } from "../controllers/guestcontroller";
 dotenv.config();
 
 const maxTries = 10;
-const COUPON_MAIL_INTERVAL = 35 * 60 * 1000; // 35 minutes
-const CHECK_INTERVAL = 10000; // 10 seconds
 
 const transporter = nodemailer.createTransport({
   // service: "gmail", // You can use any email service
@@ -237,6 +238,7 @@ export async function fetchAllItemsService(bookingId: string) {
         }
         return {
           ...item,
+          final_price: finalPrice(item.price),
           bestSeller: isBestSeller,
           ...(isMealAvailable !== undefined && { isMealAvailable }),
         };
@@ -462,6 +464,7 @@ export async function addOrderService(order: orderType) {
                         validateCouponService(order.coupon_id, order.email, order)
                           .then((res) => {
                             order.discount = res.discount;
+                            order.saving = res.saving;
                             placeOrder(order, booking)
                               .then((res) => {
                                 const coupon_usage_id = uuidv4();
@@ -493,6 +496,7 @@ export async function addOrderService(order: orderType) {
                           });
                       } else {
                         order.discount = 0;
+                        order.saving = 0;
                         placeOrder(order, booking)
                           .then((res) => {
                             resolve(res);
@@ -540,187 +544,14 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
       .then(async (results) => {
         // The order is saved, so the staff screens hear about it before anything else.
         tellStaffOrdersChanged();
+        sendOrderEmail(order.order_id).catch((error) => console.error("Order saved, but its email failed: ", error));
         try {
           const saved = await fetchOrder(order.order_id);
           if (!saved) throw new Error(`order ${order.order_id} was saved but could not be read back`);
-          const details: OrderDetails[] = [saved];
-
-          // Use the amounts persisted by addOrderModel (the values actually
-          // charged on this order), not a live recomputation - so this stays
-          // correct even if the fee/rate changes after this order was placed.
-          const orderSubtotal = details[0].items.reduce((total, item) => total + item.price * item.qty, 0);
-          const orderPlatformFee = order.platform_fee ?? 0;
-          const orderGst = order.gst ?? 0;
-          const orderPlatformFeeGst = order.platform_fee_gst ?? 0;
-          const orderTotal = orderSubtotal - order.discount + orderGst + orderPlatformFeeGst + orderPlatformFee;
-
-          const mailOptions = {
-            from: process.env.COS_EMAIL,
-            to: booking.email,
-            cc: process.env.OWNER_EMAIL,
-            bcc: process.env.ADMIN_EMAIL,
-            subject: `Items Confirmation - [Order #${details[0].order_id}]`,
-            html: `
-                          <!DOCTYPE html>
-                          <html lang="en">
-                          <head>
-                              <meta charset="UTF-8">
-                              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                              <title>Items Confirmation</title>
-                          </head>
-                          <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-                              <table width="100%" cellpadding="0" cellspacing="0" border="0">
-                                  <tr>
-                                      <td align="center" style="padding: 20px;">
-                                          <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
-                                              <tr>
-                                                  <td style="padding: 20px; text-align: center;">
-                                                      <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
-                                                      <h1 style="margin: 0; color: #333;">Items Confirmation</h1>
-                                                      <p style="margin: 10px 0 20px; color: #777;">Order #${
-                                                        details[0].order_id
-                                                      }</p>
-                                                  </td>
-                                              </tr>
-                                              <tr>
-                                                  <td style="padding: 20px;">
-                                                      <p style="margin: 10px 0; color: #555;">Dear ${details[0].guest_name},</p>
-                                                      <p style="margin: 10px 0; color: #555;">Thank you for your purchase! We are pleased to confirm your order <strong>#${
-                                                        details[0].order_id
-                                                      }</strong>.</p>
-                                                  </td>
-                                              </tr>
-                                              <tr>
-                                                  <td style="padding: 20px 20px 20px 20px;">
-                                                      <h3 style="color: #333; margin-top: 0;">Order Summary</h3>
-                                                      <p style="margin-top: 0;">
-                                                          <strong>Order Number:</strong> ${details[0].order_id} <br>
-                                                          <strong>Order Date:</strong> ${new Date(
-                                                            parseInt(details[0].created_at)
-                                                          ).toLocaleDateString()} <br>
-                                                          <strong>Room No:</strong> ${booking.room} <br>
-                                                          
-                                                      </p>
-                                                  </td>
-                                              </tr>
-                                              <tr>
-                                                  <td style="padding: 20px 20px 20px 20px;">
-                                                      <h3 style="color: #333; margin-top: 0;">Items Ordered</h3>
-                                                      <ul style="margin: 0; padding: 0; list-style-type: none;">
-                                                          ${details[0].items
-                                                            .map(
-                                                              (item) => `
-                                                              <li style="margin: 10px 0;">
-                                                                  <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
-                                                                  <br>
-                                                                  <em>${item.description}</em>
-                                                              </li>
-                                                          `
-                                                            )
-                                                            .join("")}
-                                                      </ul>
-                                                  </td>
-                                              </tr>
-                                              <tr>
-                                                <td style="padding: 20px 20px 20px 20px;">
-                                                  <strong>Order SubTotal:</strong> ₹${orderSubtotal}<br>
-                                                              <strong>Discount:</strong> ₹${order.discount}<br>
-                                                              <strong>Taxes and Other Charges:</strong> ₹${orderGst + orderPlatformFeeGst + orderPlatformFee}<br>
-                                                              &nbsp;&nbsp;&nbsp;&nbsp;GST on food (5%): ₹${orderGst}<br>
-                                                              ${
-                                                                orderPlatformFee > 0 ?
-                                                                `&nbsp;&nbsp;&nbsp;&nbsp;Platform Fee: ₹${orderPlatformFee}<br>
-                                                              &nbsp;&nbsp;&nbsp;&nbsp;GST on Platform Fee (5%): ₹${orderPlatformFeeGst}<br>`:''
-                                                              }
-                                                              <strong>Order Total:</strong> ₹${orderTotal}<br>
-                                                </td>
-                                              </tr>
-                                              ${!isMealOrder(details[0].items) ? `<tr>
-                                                  <td style="padding: 20px 20px 20px 20px;">
-                                                      <h3 style="color: #333; margin-top: 0;">Expected Waiting Time</h3>
-                                                      <p style="margin-top: 0;">
-                                                          <strong>Preparation Time:</strong> ${details[0].items.reduce(
-                                                            (max, item) =>
-                                                              item.time_to_prepare > max ? item.time_to_prepare : max,
-                                                            0
-                                                          )} minutes <br>
-                                                          <strong>Estimated Delivery/Pickup Time:</strong> ${new Date(
-                                                            parseInt(details[0].created_at) +
-                                                              details[0].items.reduce(
-                                                                (max, item) =>
-                                                                  item.time_to_prepare > max ? item.time_to_prepare : max,
-                                                                0
-                                                              ) *
-                                                                60000 +
-                                                              5 * 60 * 60 * 1000 +
-                                                              30 * 60 * 1000
-                                                          ).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                                      </p>
-                                                  </td>
-                                              </tr>`:`<tr>
-                                                  <td style="padding: 20px 20px 20px 20px;">
-                                                      <h3 style="color: #333; margin-top: 0;">Expected Delivery Time</h3>
-                                                      <p style="margin-top: 0;">
-                                                          <strong>Your Order is Scheduled for: &nbsp;</strong>${new Date(
-                                                            parseInt(details[0].created_at) +
-                                                              details[0].items.reduce(
-                                                                (max, item) =>
-                                                                  item.time_to_prepare > max ? item.time_to_prepare : max,
-                                                                0
-                                                              ) *
-                                                                60000 + order.delay * 60 * 1000 +  5 * 60 * 60 * 1000 +
-                                                              30 * 60 * 1000
-                                                          ).toDateString()}  ${new Date(
-                                                            parseInt(details[0].created_at) +
-                                                              details[0].items.reduce(
-                                                                (max, item) =>
-                                                                  item.time_to_prepare > max ? item.time_to_prepare : max,
-                                                                0
-                                                              ) *
-                                                                60000 + order.delay * 60 * 1000 +  5 * 60 * 60 * 1000 +
-                                                              30 * 60 * 1000
-                                                          ).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                                                      </p>
-                                                  </td>
-                                              </tr>`}
-
-                                              <tr>
-                                                  <td style="padding: 20px;">
-                                                  ${!isMealOrder(details[0].items) ? `<p style="margin: 10px 0; color: #555;">We are currently processing your order, and you can expect it to be ready in approximately <strong>${details[0].items.reduce(
-                                                        (max, item) => (item.time_to_prepare > max ? item.time_to_prepare : max),
-                                                        0
-                                                      )} minutes</strong>.</p>`: ""}
-                                                      <p style="margin: 10px 0; color: #555;">If you have any questions or need to make changes to your order, please feel free to contact us  <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                                      <p style="margin: 10px 0; color: #555;">For any complaints or queries, you can reach our front desk at: <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                                  </td>
-                                              </tr>
-                                              <tr>
-                                                  <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
-                                                      <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                                  </td>
-                                              </tr>
-                                          </table>
-                                      </td>
-                                  </tr>
-                              </table>
-                          </body>
-                          </html>
-                        `,
-          };
-
-          transporterCOS.sendMail(mailOptions, (error, info) => {
-            if (error) {
-              console.log("Error sending email:", error);
-            } else {
-              console.log("Email sent to: ", booking.email, " response: ", info.response);
-            }
-          });
-
-          resolve({ message: "Order received successfully", details: details[0] });
+          resolve({ message: "Order received successfully", details: saved });
         } catch (error) {
-          // The order is saved and the staff know. Only its confirmation email failed, so
-          // the guest must still hear that it went through.
-          console.log("Order saved, but its confirmation failed: ", error);
+          // The order is saved and the staff know, so the guest must still hear that it went through.
+          console.log("Order saved, but it could not be read back: ", error);
           const items = order.items.map((item) => ({ ...item, time_to_prepare: order.time_to_prepare }));
           resolve({ message: "Order received successfully", details: { ...order, items } });
         }
@@ -1030,7 +861,7 @@ async function sendDeliveredEmail(orderid: string) {
                                         .map(
                                           (item) => `
                                           <li style="margin: 10px 0;">
-                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price}
+                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${finalPrice(item.price)}
                                               <br>
                                               <em>${item.description}</em>
                                           </li>
@@ -1267,11 +1098,13 @@ export async function fetchAllCouponsService(email: string) {
   });
 }
 
+// `saving` is what the coupon takes off the final price. `discount` is the same amount
+// before GST, which is how orders are stored.
 export async function validateCouponService(
   coupon_id: string,
   email: string,
   cart: orderType
-): Promise<{ discount: number; freeItems: { item_id: string; qty: number }[] }> {
+): Promise<{ discount: number; saving: number; freeItems: { item_id: string; qty: number }[] }> {
   return new Promise(async (resolve, reject) => {
     try {
       console.log("fetching details of coupon_id: ", coupon_id);
@@ -1349,35 +1182,35 @@ export async function validateCouponService(
       if (coupon.coupon_type === "free_item") {
         const freeItems: FreeItem[] = await fetchCouponFreeItemsModel(coupon.coupon_id);
         let discount = 0;
-        const updatedFreeItems: FreeItem[] = [];
-
-        console.log("free item: ", freeItems);
+        let saving = 0;
+        const updatedFreeItems: (FreeItem & { final_price: number })[] = [];
 
         freeItems.forEach((freeItem) => {
-          updatedFreeItems.push({ ...freeItem });
+          const final_price = finalPrice(freeItem.price);
+          updatedFreeItems.push({ ...freeItem, final_price });
           discount += freeItem.price * freeItem.qty;
+          saving += final_price * freeItem.qty;
         });
 
-        resolve({ discount: discount, freeItems: updatedFreeItems });
-        console.log("hello: ", { discount: discount, freeItems: updatedFreeItems });
+        resolve({ discount, saving, freeItems: updatedFreeItems });
         return;
       } else if (coupon.coupon_type === "flat_discount") {
-        resolve({ discount: Number(coupon.discount_value), freeItems: [] });
+        const cartTotal = await calculateCartValue(cart);
+        const saving = Math.min(Number(coupon.discount_value), cartTotal);
+        resolve({ discount: saving - gstWithin(saving), saving, freeItems: [] });
         return;
       } else if (coupon.coupon_type === "percentage_discount" && coupon.percentage_discount) {
         const cartTotal = await calculateCartValue(cart);
-        let discount = 0;
+        let saving = (cartTotal * coupon.percentage_discount) / 100;
 
         if (coupon.max_discount) {
-          discount = Math.min(coupon.max_discount, (cartTotal * coupon.percentage_discount) / 100);
-        } else {
-          discount = (cartTotal * coupon.percentage_discount) / 100;
+          saving = Math.min(coupon.max_discount, saving);
         }
 
-        resolve({ discount: discount, freeItems: [] });
+        saving = Math.round(saving);
+        resolve({ discount: saving - gstWithin(saving), saving, freeItems: [] });
         return;
       } else {
-        console.log("here here");
         reject({ message: "Invalid Coupon" });
         return;
       }
@@ -1427,6 +1260,7 @@ async function checkCartConstraints(coupon: Coupon, cart: orderType): Promise<nu
   }
 }
 
+// The total the guest sees in the cart, so with GST.
 async function calculateCartValue(cart: orderType): Promise<number> {
   try {
     let cartTotal = 0;
@@ -1436,7 +1270,7 @@ async function calculateCartValue(cart: orderType): Promise<number> {
     cart.items.forEach((cartItem) => {
       const matchedItem = itemsResult.find((dbItem) => dbItem.item_id === cartItem.item_id);
       if (matchedItem) {
-        cartTotal += matchedItem.price * cartItem.qty;
+        cartTotal += finalPrice(matchedItem.price) * cartItem.qty;
       }
     });
     return cartTotal;
@@ -1558,6 +1392,9 @@ export function transformCoupons(coupons: any): any[] {
       // Initialize the coupon entry with empty arrays and Map for unique applicable_items
       transformedCoupons[coupon_id] = {
         ...coupon,
+        // Days in India. As a moment in time they moved by a day in the form.
+        start_date: indiaDay(coupon.start_date),
+        end_date: indiaDay(coupon.end_date),
         free_items: new Map<
           string,
           {
@@ -1603,7 +1440,7 @@ export function transformCoupons(coupons: any): any[] {
     if (coupon.restricted_item_id) {
       transformedCoupons[coupon_id].applicable_items.set(coupon.restricted_item_id, {
         item_id: coupon.restricted_item_id,
-        qty: coupon.qty ?? 0,
+        qty: coupon.restricted_item_qty ?? 1,
       });
     }
 
@@ -1649,16 +1486,7 @@ export async function updateCheckinGuestService(
   return new Promise((resolve, reject) => {
     updateCheckinGuestModel(booking_id, document_url, email, room, document_url_back)
       .then((results) => {
-        const coupon: Coupon = results.coupon;
-        couponPendingQueue.enqueue({
-          room: room,
-          coupon_code: coupon.code,
-          coupon_id: coupon.coupon_id,
-          description: coupon.description,
-          email: email,
-          date_created: new Date(),
-          name: name,
-        });
+        planCheckInEmail(booking_id);
         resolve({ message: results.message });
       })
       .catch((error) => {
@@ -1675,10 +1503,11 @@ export function addCouponAdminService(couponData: adminCoupon): Promise<any> {
       couponData.created_at = new Date().toISOString();
       couponData.modified_at = new Date().toISOString();
       couponData.restriction_id = uuidv4();
-      const result = await addCouponAdminModel(couponData);
+      await addCouponAdminModel(await checkCoupon(couponData));
       resolve({ message: "Coupon added succesfully" });
       return;
     } catch (error) {
+      if (error instanceof BadInput) return reject(error);
       console.log("Error adding coupon ", error);
       reject("Error entering coupon");
     }
@@ -1700,110 +1529,16 @@ export function updateCouponAdminService(couponData: adminCoupon): Promise<any> 
   return new Promise(async (resolve, reject) => {
     try {
       couponData.modified_at = new Date().toISOString();
-      await updateCouponAdminModel(couponData);
+      await updateCouponAdminModel(await checkCoupon(couponData));
       resolve({ message: "Coupon updated succesfully" });
       return;
     } catch (error) {
+      if (error instanceof BadInput) return reject(error);
       console.log("Error updating coupon ", error);
       reject("Error updating coupon");
     }
   });
 }
-
-function monitorCouponQueue() {
-  setInterval(async () => {
-    const coupon = couponPendingQueue.peek();
-
-    if (coupon) {
-      const timeElapsed = Date.now() - coupon.date_created.getTime();
-
-      if (timeElapsed > COUPON_MAIL_INTERVAL) {
-        console.log("Sending coupon pending mail to: ", coupon.email);
-        const mailOptions = {
-          from: process.env.COS_EMAIL,
-          to: coupon.email,
-          subject: "Your Exclusive Coupon Awaits - Don’t Miss Out!",
-          html: `
-          <!DOCTYPE html>
-          <html lang="en">
-          <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Coupon Reminder</title>
-          </head>
-          <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-          <table width="100%" cellpadding="0" cellspacing="0" border="0">
-          <tr>
-          <td align="center" style="padding: 20px;">
-          <table width="470" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd; border-radius: 8px; overflow: hidden;">
-          <!-- Welcome Message -->
-          <tr>
-          <td style="padding: 20px; text-align: center;">
-          <p style="color: #555; font-size: 16px; margin: 0;">Hi <span style="font-weight: 600; ">${coupon.name}</span>,</p>
-          <p style="font-size: 24px; font-weight: bold; color: #e3342f; text-transform: uppercase; margin: 10px 0;">Your Check-in is Complete!</p>
-          <p style="color: #555; font-size: 16px; margin: 0;">We’re excited to offer you a special coupon!</p>
-          </td>
-          </tr>
-          
-          <!-- Coupon Section -->
-          <tr>
-          <td style="padding: 0 20px 10px;">
-          <div style="background: linear-gradient(to right, #fef2f2, #fff7ed); border-radius: 12px; padding: 20px;">
-          <p style="color: #64748b; font-size: 16px; font-weight: 500; text-align: center; margin: 0 0 15px;">${coupon.description}</p>
-          <div style="background-color: #ffffff; border-radius: 8px; padding: 15px; text-align: center; box-shadow: 0px 1px 4px rgba(0,0,0,0.1);">
-          <span style="font-size: 24px; font-weight: bold; color: #e3342f;">${coupon.coupon_code}</span>
-          </div>
-          </div>
-          </td>
-          </tr>
-          
-          <!-- Claim Button -->
-          <tr>
-          <td style="padding: 0 20px 20px;">
-          <a href="https://orders.platformanchorage.com/home?room=${coupon.room}" style="display: block; background-color: #e3342f; color: #ffffff; font-size: 16px; font-weight: bold; text-align: center; text-decoration: none; padding: 12px; border-radius: 8px; transition: background-color 0.3s; margin-top: 15px;">
-          Tap here to claim your coupon and enjoy the perks!
-          </a>
-          </td>
-          </tr>
-          
-          <!-- Footer -->
-          <tr>
-          
-          <td style="padding: 20px; text-align: center; background-color: #f4f4f4;color: #777; font-weight: 500">
-          <p style="margin: 0 0; color: #777; font-weight: 500">Thank you for choosing Anchorage. We look forward to serving you again!</p>
-          </td>
-          </tr>
-          <tr>
-          <td style="padding: 0 20px 20px; text-align: center; background-color: #f4f4f4;">
-          <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-          </td>
-          </p>
-          </td>
-          </tr>
-          </table>
-          </td>
-          </tr>
-          </table>
-          </body>
-          </html>
-          `,
-        };
-
-        transporterCOS.sendMail(mailOptions, (error, info) => {
-          if (error) {
-            console.log("Error sending email:", error);
-          } else {
-            console.log("Coupon reminder email sent to: ", coupon.email, " response: ", info.response);
-          }
-        });
-
-        couponPendingQueue.dequeue(); // Remove the processed coupon
-      }
-    }
-  }, CHECK_INTERVAL);
-}
-
-monitorCouponQueue();
 
 export async function fetchGuestDataByEmailService(guestEmail: string) {
   return new Promise((resolve, reject) => {

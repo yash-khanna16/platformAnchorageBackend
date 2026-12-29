@@ -43,6 +43,7 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
       "/fetchAllOrders",
       "/fetchAllCouponsAdmin",
       "/getBookingDetailsForRoom",
+      "/fetchOrderingSettings",
     ];
     const skipAuditLogUrls = [
       "/deleteBooking",

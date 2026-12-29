@@ -1,0 +1,89 @@
+// The guest's side of ordering, under /api/ordering.
+//
+// The room is in the header `room` and the guest's token in the header `token`. A refusal
+// that can happen to any guest (sold out, wrong code, a buffet started) answers 200 with
+// `ok: false` and a `reason`. 400 means the request itself is broken, 500 that we failed.
+import { NextFunction, Request, Response } from "express";
+import pool from "../db";
+import { BadInput } from "../service/ordering/errors";
+import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
+import { readMenu } from "../service/ordering/menu";
+import { checkItems, checkKind, placeOrder, rateOrder, readCart, readMyStay, readOrders } from "../service/ordering/order";
+import { getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
+
+type Handler = (req: Request, res: Response) => Promise<unknown>;
+
+export const answer = (work: Handler) => async (req: Request, res: Response, _next: NextFunction) => {
+  try {
+    res.status(200).send(await work(req, res));
+  } catch (error) {
+    if (error instanceof BadInput) return res.status(400).send({ message: error.message });
+    console.error(`${req.method} ${req.baseUrl}${req.path} failed:`, error);
+    res.status(500).send({ message: "Something went wrong, please try again!" });
+  }
+};
+
+function text(value: unknown, what: string, max = 200): string {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new BadInput(`${what} is missing.`);
+  return value.trim();
+}
+const roomOf = (req: Request) => text(req.headers.room ?? req.body?.room, "The room", 40);
+const digitsOf = (value: unknown, count: number) => {
+  const digits = typeof value === "string" ? value.trim() : "";
+  if (!new RegExp(`^\\d{${count}}$`).test(digits)) throw new BadInput(`Enter all ${count} digits.`);
+  return digits;
+};
+
+// For answers that belong to one guest.
+const forGuest = (work: (stay: Stay, req: Request) => Promise<object>) =>
+  answer(async (req) => {
+    const stay = await currentStay(req.headers.token, roomOf(req));
+    return stay ? work(stay, req) : { ok: false, reason: "confirm" };
+  });
+
+export const menu = answer(async (req) => {
+  const room = roomOf(req);
+  return readMenu(await currentStay(req.headers.token, room));
+});
+
+export const cart = answer((req) => readCart(req.headers.token, roomOf(req), checkKind(req.body?.kind), checkItems(req.body?.items)));
+
+export const order = answer(async (req) => {
+  const items = checkItems(req.body?.items);
+  if (items.length === 0) throw new BadInput("The cart is empty.");
+  if (!Number.isInteger(req.body?.expect)) throw new BadInput("The total is missing.");
+  const note = req.body?.note ?? "";
+  if (typeof note !== "string" || note.length > 500) throw new BadInput("The note is too long.");
+  return placeOrder(req.headers.token, {
+    room: roomOf(req),
+    kind: checkKind(req.body?.kind),
+    items,
+    key: text(req.body?.key, "The order key", 80),
+    note: note.trim(),
+    expect: req.body.expect,
+  });
+});
+
+export const confirm = answer((req) => confirmByNumber(roomOf(req), digitsOf(req.body?.digits, 4), req.body?.who));
+export const code = answer((req) => sendCode(roomOf(req), text(req.body?.email, "The email")));
+export const checkCode = answer((req) => confirmByCode(roomOf(req), text(req.body?.email, "The email"), digitsOf(req.body?.code, 6), req.body?.who));
+
+export const orders = forGuest(async (stay) => ({ ok: true, orders: await readOrders(stay) }));
+export const myStay = forGuest(async (stay) => ({ ok: true, ...(await readMyStay(stay)) }));
+export const rate = forGuest(async (stay, req) => {
+  const stars = req.body?.stars;
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new BadInput("Choose 1 to 5 stars.");
+  return rateOrder(stay, String(req.body?.order ?? ""), stars);
+});
+
+// ---- For staff, under /api/admin/cos
+
+export const fetchOrderingSettings = answer(() => getOrderingSettings());
+export const putOrderingSettings = answer((req) => saveOrderingSettings(req.body));
+export const saveDayAndNight = answer(async (req) => {
+  const { item_id, day_and_night } = req.body ?? {};
+  if (typeof item_id !== "string" || typeof day_and_night !== "boolean") throw new BadInput("The item is missing.");
+  const { rowCount } = await pool.query("UPDATE items SET day_and_night = $1 WHERE item_id = $2", [day_and_night, item_id]);
+  if (rowCount === 0) throw new BadInput("This item is not there any more.");
+  return { item_id, day_and_night };
+});
