@@ -50,3 +50,16 @@ jobs:
               -t "$store/$APP:$version" -t "$store/$APP:newest" .
           fi
           echo "Built $APP $version" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Only for the first test, does it start and answer
+        run: |
+          image="$APP:${GITHUB_SHA::7}"
+          docker run -d --name try -e DB_HOST=127.0.0.1 -e JWT_SECRET_KEY=x -p 3100:8000 "$image" > /dev/null
+          for n in $(seq 30); do sleep 1; curl -fsS -o /dev/null "http://localhost:3100/" 2> /dev/null && break; done
+          curl -sS -o /dev/null -w "answer %{http_code} in %{time_total} s, after $n s\n" "http://localhost:3100/" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker stats --no-stream --format 'memory {{.MemUsage}}' try
+          docker exec try node -v
+          docker exec try sh -c 'npm ls --all 2>/dev/null | tail -n +2 | sha256sum'
+          docker image ls --format '{{.Repository}} {{.Size}}' "$APP"
+          nproc
+          free -m | sed -n 2p
+          docker version --format '{{.Server.Version}}'
