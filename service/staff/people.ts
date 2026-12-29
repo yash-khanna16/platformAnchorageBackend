@@ -5,7 +5,7 @@ import pool, { withTransaction } from "../../db";
 import { hangUp } from "../../socket";
 import { addToAuditLogs } from "../../models/queries";
 import { BadInput } from "../ordering/errors";
-import { sendPasswordLink } from "../ordering/mail";
+import { sendPasswordLink, whyNotSent } from "../ordering/mail";
 import { isFull, PAGES, TICKS } from "./access";
 import { INVITATION, isEmail, makeLink, newSession, noPassword, plainEmail, Staff } from "./login";
 
@@ -66,7 +66,7 @@ async function invite(email: string, name: string, link: string, kind: "invitati
     await Promise.race([sendPasswordLink(email, name, link, kind), tooLong]);
     return { ok: true as const, link, sent: true };
   } catch (error) {
-    console.error("A link for a staff login could not be sent:", error);
+    console.error("A link for a staff login could not be sent:", whyNotSent(error));
     return { ok: true as const, link, sent: false };
   } finally {
     clearTimeout(timer);

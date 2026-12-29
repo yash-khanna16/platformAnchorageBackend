@@ -4,6 +4,7 @@
 // `reason`. 400 means that something typed is not right, with words for the screen.
 import { Request, Response } from "express";
 import { BadInput } from "../service/ordering/errors";
+import { whyNotSent } from "../service/ordering/mail";
 import { choosePassword, isAging, isEmail, MIN_PASSWORD, plainEmail, sendForgottenLink, signIn, tokenFor, typedPassword, whoseLink } from "../service/staff/login";
 import { addPerson, changePerson, checkAccess, checkEmail, checkName, readPeople, removePerson, sendNewLink } from "../service/staff/people";
 
@@ -30,7 +31,7 @@ const linkOf = (req: Request) => (typeof req.body?.link === "string" ? req.body.
 export const forgot = answer(async (req) => {
   const email = plainEmail(req.body?.email);
   if (!isEmail(email)) throw new BadInput("This is not a full email address. If you sign in with it, ask your manager for a link.");
-  sendForgottenLink(email).catch((error) => console.error("A link for a forgotten password could not be sent:", error));
+  sendForgottenLink(email).catch((error) => console.error("A link for a forgotten password could not be sent:", whyNotSent(error)));
   return { ok: true };
 });
 export const readLink = answer((req) => whoseLink(linkOf(req)));

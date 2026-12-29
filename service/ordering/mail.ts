@@ -32,6 +32,9 @@ export const sender = (address: string | undefined) => ({ name: "CVKA Delhi", ad
 export const isRealEmail = (email: string | null | undefined): email is string =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email?.trim() ?? "") && !/@chotahaathi\.com$/i.test(email!.trim());
 
+// Why an email did not go out, for the log. The error itself also names the address.
+export const whyNotSent = (error: any) => [error?.code ?? error?.message, error?.responseCode].filter(Boolean).join(" ");
+
 const esc = (text: unknown) =>
   String(text ?? "").replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[sign] as string));
 
