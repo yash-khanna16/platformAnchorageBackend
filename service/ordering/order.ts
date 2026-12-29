@@ -9,6 +9,7 @@ import { tellStaffOrdersChanged } from "../../socket";
 import { BadInput } from "./errors";
 import { clock, readClock } from "./hours";
 import { currentStay, firstName, guestFromToken, readStay, Stay } from "./guest";
+import { noteRating } from "./lowratings";
 import { sendOrderEmail } from "./mail";
 import { Dish, Kind, readDishes } from "./menu";
 import { Applied, applyOffers, readOffers } from "./offers";
@@ -208,7 +209,9 @@ export async function rateOrder(stay: Stay, order_id: string, stars: number) {
     "UPDATE orders SET rating = $1 WHERE order_id::text = $2 AND booking_id = $3 AND status::text = 'Delivered'",
     [stars, order_id, stay.booking_id]
   );
-  return rowCount === 1 ? { ok: true } : { ok: false, reason: "not_delivered" };
+  if (rowCount !== 1) return { ok: false, reason: "not_delivered" };
+  await noteRating({ kind: "order", id: order_id });
+  return { ok: true };
 }
 
 export async function readMyStay(stay: Stay) {

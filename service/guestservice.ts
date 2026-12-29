@@ -1,6 +1,5 @@
 import {
   fetchAllGuests,
-  fetchAdmin,
   addGuestData,
   fetchRoomResv,
   addBooking,
@@ -26,7 +25,6 @@ import {
   fetchMealsByBookingIdModel,
   fetchBookingLogsModel,
   addAuditLogsModal,
-  fetchAdminByPassword,
   getAuditLogsServiceModel,
   fetchBookingDetails,
   fetchPassengerDetails,
@@ -40,10 +38,9 @@ import {
   leavePastMeals,
   moveOpenOrders,
 } from "../models/guestmodel";
+import { readFollowUps } from "./ordering/lowratings";
 import { deleteMovementByBookingIdService } from "./movementservice";
-import bcrypt from "bcrypt";
 import dotenv from "dotenv";
-import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
 import pool, { withTransaction } from "../db";
@@ -51,7 +48,7 @@ import { tellStaffOrdersChanged } from "../socket";
 import { priorityQueue } from "./priorityqueue";
 import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 import { wholeMinute } from "./website/days";
-import { followOnWebsite, lockWebsiteBooking, websiteClash, websiteCodeOf } from "./website/portal";
+import { followOnWebsite, guestOfCode, lockWebsiteBooking, websiteClash, websiteCodeOf } from "./website/portal";
 
 dotenv.config();
 
@@ -115,42 +112,6 @@ export function searchGuests(): Promise<any> {
   });
 }
 
-
-export function getAdmin(adminId: string, password: string): Promise<any> {
-  return new Promise((resolve, reject) => {
-    fetchAdmin(adminId)
-      .then(async (results) => {
-        try {
-          if (results.rows.length === 0) {
-            reject("Admin not found");
-            return;
-          }
-          const compare = await bcrypt.compare(password, results.rows[0].password);
-
-          if (compare) {
-            const token = jwt.sign(
-              {
-                email: adminId,
-                role: results.rows[0].role,
-              },
-              process.env.JWT_SECRET_KEY as string
-            );
-
-            resolve(token);
-          } else {
-            reject("Incorrect password");
-          }
-        } catch (error) {
-          console.error("Error comparing passwords:", error);
-          reject("Internal server error");
-        }
-      })
-      .catch((error) => {
-        console.error("Error fetching admin:", error);
-        reject("Internal server error");
-      });
-  });
-}
 
 export function addGuests(guestData: {
   guestEmail: string;
@@ -891,20 +852,10 @@ export function addAuditLogs(auditData: { user: string; endpoint: string }): Pro
     }
   });
 }
-export class WrongPassword extends Error {}
-
-export async function getAuditLogs(auditData: { password: string; id: string; endpoint: string }): Promise<any> {
+// Writes down who deletes what, with the guests' names, before it is gone.
+export async function logDeletion(auditData: { user: string; id: string; endpoint: string }): Promise<any> {
   try {
-
-    const time = new Date();
-    // An empty password is nobody's, even if a login has none saved.
-    const adminData = auditData.password ? await fetchAdminByPassword(auditData.password) : [];
-    if (adminData.length === 0) {
-      throw new WrongPassword();
-    }
-    const auditId = uuidv4();
-    const user = adminData[0].email;
-    let newAuditData: any = { ...auditData, user, auditId, time, name: "", phone: "" };
+    const newAuditData = { ...auditData, auditId: uuidv4(), time: new Date(), name: "", phone: "" };
 
     if (auditData.endpoint === "/api/admin/deleteBooking") {
       const bookingData = await fetchBookingDetails(auditData.id);
@@ -925,13 +876,14 @@ export async function getAuditLogs(auditData: { password: string; id: string; en
       const movementData = await fetchMovementDetails(auditData.id);
       newAuditData.name = movementData.map((row: any) => row.passenger_name).join(", ");
       newAuditData.phone = movementData.map((row: any) => row.phone).join(", ");
+    } else if (auditData.endpoint === "/api/admin/website/cancelWebsiteBooking") {
+      Object.assign(newAuditData, await guestOfCode(auditData.id));
     }
 
 
     const results = await addAuditLogsModal(newAuditData);
     return results;
   } catch (error) {
-    if (error instanceof WrongPassword) throw error;
     console.error(error);
     throw new Error("Internal server error");
   }
@@ -949,17 +901,10 @@ export function getAuditLogsService(): Promise<any> {
       });
   });
 }
-export function fetchAllFeedbackService(): Promise<any> {
-  return new Promise(async (resolve, reject) => {
-    fetchAllFeedbackModel()
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("internal server error");
-      });
-  });
+// Each low rating also says whether staff have followed it up.
+export async function fetchAllFeedbackService(): Promise<any> {
+  const [feedbacks, followUps] = await Promise.all([fetchAllFeedbackModel(), readFollowUps()]);
+  return feedbacks.map((feedback: any) => ({ ...feedback, follow_up: feedback.rating >= 1 && feedback.rating <= 3 ? followUps.get(feedback.rated) ?? null : null }));
 }
 export function fetchAllRoomsService(): Promise<any> {
   return new Promise(async (resolve, reject) => {

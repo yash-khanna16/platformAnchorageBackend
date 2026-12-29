@@ -1,0 +1,139 @@
+// Who may do what in the staff app.
+//
+// Somebody has some of the ticks below, or is an owner with full access. Every address of the server that belongs
+// to the staff app stands in one of the lists here, with the ticks that open it. An address in
+// no list is only for full access, so a new one stays closed until somebody adds it.
+import { NextFunction, Request, Response, Router } from "express";
+import { addAuditLogs } from "../guestservice";
+
+export const PAGES = ["bookings", "meals", "transport", "orders", "menu", "reports"] as const;
+export const TICKS = [...PAGES, "delete"] as const;
+export type Tick = (typeof TICKS)[number];
+
+export const isFull = (staff: { access: string[] }) => staff.access.includes("full");
+export const may = (staff: { access: string[] }, tick: Tick) => isFull(staff) || staff.access.includes(tick);
+
+type Rule = { open: Tick[]; logged: boolean };
+const quiet = (...open: Tick[]): Rule => ({ open, logged: false });
+const logged = (...open: Tick[]): Rule => ({ open, logged: true }); // the audit log keeps who did it
+
+export const guestRules: Record<string, Rule> = {
+  "/searchAllGuest": quiet("bookings", "transport", "menu"), // without bookings: fewer details, see guestDetailsFor
+  "/getReserv": quiet("bookings"),
+  "/addGuests": logged("bookings"),
+  "/addBooking": logged("bookings"),
+  "/editBooking": logged("bookings"),
+  "/deleteBooking": quiet("delete"), // writes its own line in the audit log, see askOwnPassword
+  "/getAvailableRooms": quiet("bookings"),
+  "/instantAvailableRooms": quiet("bookings"),
+  "/getMigrationRooms": logged("bookings"),
+  "/fetchMealsByBookingId": quiet("bookings"),
+  "/fetchOccupancyByBooking": quiet("bookings"),
+  "/fetchBookingLogs": quiet("bookings"),
+  "/getSignedDocumentUrl": logged("bookings"),
+  "/fetchMealsByDate": quiet("meals"),
+  "/updateMeals": logged("meals"),
+  "/getAllRooms": logged("orders"),
+  "/fetchAllFeedback": logged("reports"),
+  "/countLowRatings": quiet("reports"),
+  "/followUpLowRating": logged("reports"),
+  "/getEmailTemplate": quiet(),
+  "/fetchAuditLog": quiet(),
+};
+
+export const orderRules: Record<string, Rule> = {
+  "/fetchAllOrders": quiet("orders"),
+  "/updateOrderStatus": logged("orders"),
+  "/updateDelay": logged("orders"),
+  "/deleteOrder": logged("orders"),
+  "/getBookingDetailsForRoom": quiet("orders"),
+  "/addOrder": logged("orders"),
+  "/fetchOrderingSettings": quiet("orders"),
+  "/saveOrderingSettings": logged("orders"),
+  "/fetchAllItems": quiet("orders", "menu"),
+  "/putItem": logged("menu"),
+  "/updateItem": logged("menu"),
+  "/deleteItem": logged("menu"),
+  "/updateCategory": logged("menu"),
+  "/saveDayAndNight": logged("menu"),
+  "/fetchAllCouponsAdmin": quiet("menu"),
+  "/addCoupon": logged("menu"),
+  "/updateCoupon": logged("menu"),
+  "/deleteCoupon": logged("menu"),
+};
+
+export const tripRules: Record<string, Rule> = {
+  "/fetchMovement": quiet("transport"),
+  "/addMovement": logged("transport"),
+  "/editMovement": logged("transport"),
+  "/fetchAvailableCars": quiet("transport"),
+  "/fetchAvailableDrivers": quiet("transport"),
+  "/fetchAllCars": quiet("transport"),
+  "/fetchAllDrivers": quiet("transport"),
+  "/addCar": logged("transport"),
+  "/deleteCar": logged("transport"),
+  "/addDriver": logged("transport"),
+  "/deleteDriver": logged("transport"),
+  "/deletePassengerFromMovement": quiet("delete"),
+  "/deleteMovementFromMovementId": quiet("delete"),
+  "/fetchMovementByBookingId": quiet("bookings"),
+  "/fetchEachPassenger": quiet("bookings"),
+};
+
+export const websiteRules: Record<string, Rule> = {
+  "/fetchWebsiteBookings": quiet("bookings"),
+  "/fetchWebsiteSettings": quiet("bookings"),
+  "/saveWebsiteSettings": logged("bookings"),
+  "/switchWebsite": logged("bookings"),
+  "/cancelWebsiteBooking": quiet("delete"), // writes its own line, see askOwnPassword
+};
+
+export const reportRules: Record<string, Rule> = { "*": logged("reports") };
+
+// Manage Staff. Its changes write their own lines, with the name of the person.
+export const staffRules: Record<string, Rule> = {
+  "/people": quiet(),
+  "/add": quiet(),
+  "/change": quiet(),
+  "/newlink": quiet(),
+  "/remove": quiet(),
+};
+
+// The staff app goes by the header. The status alone says too little: 401 also stands for
+// "this email is already present" on some addresses.
+const REFUSALS = {
+  "signed-out": { status: 401, message: "Please sign in again." },
+  closed: { status: 403, message: "You don't have access to this." },
+};
+export function refuse(res: Response, why: keyof typeof REFUSALS) {
+  const { status, message } = REFUSALS[why];
+  res.status(status).set("staff-access", why).send({ message });
+}
+
+// Goes in front of the routes that a list describes, after signedIn. Express compares the
+// address here just as it does for the route itself, so no way of writing it gets around this.
+export function gate(rules: Record<string, Rule>) {
+  const check = ({ open, logged }: Rule) => async (req: Request, res: Response, next: NextFunction) => {
+    const { staff } = res.locals;
+    if (!isFull(staff) && !open.some((tick) => may(staff, tick))) return refuse(res, "closed");
+    try {
+      if (logged) await addAuditLogs({ user: staff.email, endpoint: req.originalUrl });
+    } catch {
+      return res.status(500).send({ message: "Something went wrong, Please try again!" });
+    }
+    next("router");
+  };
+  const router = Router();
+  for (const [path, rule] of Object.entries(rules)) router.all(path, check(rule));
+  router.use(check(logged()));
+  return router;
+}
+
+// The trip pages and the coupon form choose from the list of guests, and get only what they show.
+const FOR_TRIPS = ["booking_id", "name", "room", "checkin", "checkout", "phone", "company", "rank"];
+const FOR_COUPONS = ["booking_id", "name", "room", "checkin", "checkout", "guest_email"];
+export function guestDetailsFor(staff: { access: string[] }, rows: any[]) {
+  if (may(staff, "bookings")) return rows;
+  const fields = [...(may(staff, "transport") ? FOR_TRIPS : []), ...(may(staff, "menu") ? FOR_COUPONS : [])];
+  return rows.map((row) => Object.fromEntries(fields.map((field) => [field, row[field]])));
+}

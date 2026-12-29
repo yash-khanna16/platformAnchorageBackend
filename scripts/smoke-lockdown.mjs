@@ -25,16 +25,15 @@ const json = (body) => ({ method: "POST", headers: { "content-type": "applicatio
 
 check("server is up", (await call("/")).status === 200, "no answer");
 
-// An empty list creates nothing, even on a backend without the fix.
-const create = await call("/createlogin", json([]));
-check("creating staff logins needs a login", create.status === 401, `got ${create.status}`);
+const create = await call("/api/staff/add", json({}));
+check("adding staff needs a login", create.status === 401, `got ${create.status}`);
 
 for (const path of ["fetchAllItems", "fetchAllOrders", "fetchAllCouponsAdmin"]) {
   const res = await call(`/api/admin/cos/${path}`);
   check(`ordering admin: ${path} needs a login`, res.status === 401, `got ${res.status}`);
 }
 const fake = await call("/api/admin/cos/fetchAllItems", { headers: { token: "not-a-real-login" } });
-check("a made-up login is refused", fake.status === 400, `got ${fake.status}`);
+check("a made-up login is refused", fake.status === 401, `got ${fake.status}`);
 
 const cart = async (qty) => (await call("/api/ordering/cart", json({ room: "check", kind: "food", items: [{ id: "none", qty }] }))).status;
 const [one, negative] = [await cart(1), await cart(-1)];

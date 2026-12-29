@@ -3,10 +3,12 @@
 //
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js start
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js look
+//   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js order
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js end
 //
 // Between "start" and "look" both check in, "Own Phone" through the card's address and "Front Desk"
 // through the plain one. End within 35 minutes, or the email after check-in goes out.
+// "order" only before a test order of "Own Phone": the guest gets an address nobody is written to.
 require("aws-sdk/lib/maintenance_mode_message").suppress = true;
 const AWS = require("aws-sdk");
 const https = require("https");
@@ -14,6 +16,8 @@ const { Client } = require("pg");
 
 const IDS = ["test-check-in-1", "test-check-in-2"];
 const EMAILS = ["own-phone@example.com", "front-desk@example.com"]; // the second one is typed at check-in
+
+const NOBODY = "own-phone@chotahaathi.com"; // what staff fill in when a guest has no email
 
 const { DB_USER: user, DB_PASSWORD: password, DB_HOST: host, DB_PORT: port, DB_DATABASE: database } = process.env;
 const db = new Client({ user, password, host, port: Number(port), database, ssl: { rejectUnauthorized: false } });
@@ -62,24 +66,43 @@ async function look() {
     }
   }
   if (!rows.length) console.log("There is no test at the moment.");
+  const { rows: orders } = await db.query("SELECT order_id, status FROM orders WHERE booking_id = ANY($1) ORDER BY order_id", [IDS]);
+  for (const { order_id, status } of orders) console.log(`Order ${order_id}: ${status}`);
+  const { rows: ratings } = await db.query("SELECT rating FROM feedback WHERE booking_id = ANY($1)", [IDS]);
+  for (const { rating } of ratings) console.log(`Rating of the stay: ${rating}`);
+}
+
+async function order() {
+  const { rowCount } = await db.query("UPDATE bookings SET guest_email = $1 WHERE booking_id = $2 AND document_url IS NOT NULL", [NOBODY, IDS[0]]);
+  if (!rowCount) throw new Error("Own Phone has not checked in yet.");
+  console.log("Own Phone can order now, and gets no email about it.");
 }
 
 async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
-  await db.query("DELETE FROM guests WHERE email = ANY($1)", [EMAILS]);
-  await db.query("DELETE FROM settings WHERE key = ANY($1)", [IDS.map((id) => `check_in_email:${id}`)]);
+  const { rows } = await db.query("DELETE FROM orders WHERE booking_id = ANY($1) RETURNING order_id::text AS id", [IDS]);
+  const orders = rows.map(({ id }) => id);
+  await db.query("DELETE FROM order_details WHERE order_id::text = ANY($1)", [orders]);
+  const { rows: used } = await db.query("DELETE FROM coupon_usage WHERE order_id = ANY($1) OR user_email = $2 RETURNING usage_id", [orders, NOBODY]);
+  await db.query("DELETE FROM coupon_usage_free_items WHERE usage_id = ANY($1)", [used.map(({ usage_id }) => usage_id)]);
+  const ratings = (await db.query("DELETE FROM feedback WHERE booking_id = ANY($1)", [IDS])).rowCount;
+  await db.query("DELETE FROM guests WHERE email = ANY($1)", [[...EMAILS, NOBODY]]);
+  await db.query("DELETE FROM settings WHERE key = ANY($1)", [
+    [...IDS.flatMap((id) => [`check_in_email:${id}`, `low_rating:stay:${id}`]), ...orders.map((id) => `low_rating:order:${id}`)],
+  ]);
   const { rows: photos } = await db.query("SELECT name FROM checkin_photos WHERE booking_id = ANY($1)", [IDS]);
   for (const { name } of photos) {
     await storage.deleteObject({ Bucket, Key: name }).promise();
     await db.query("DELETE FROM checkin_photos WHERE name = $1", [name]);
   }
   console.log(`${stays} made-up stays and ${photos.length} photos are gone.`);
+  if (orders.length || ratings) console.log(`${orders.length} orders and ${ratings} ratings are gone.`);
 }
 
-const work = { start: async () => { await end(); await start(); }, look, end }[process.argv[2]];
+const work = { start: async () => { await end(); await start(); }, look, order, end }[process.argv[2]];
 if (!work) {
-  console.log("Say start, look or end.");
+  console.log("Say start, look, order or end.");
   process.exit(1);
 }
 db.connect()

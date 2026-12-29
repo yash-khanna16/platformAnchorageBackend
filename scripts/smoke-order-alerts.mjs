@@ -3,13 +3,11 @@
 //
 //   node scripts/smoke-order-alerts.mjs http://localhost:8001
 //
-// It signs itself in with JWT_SECRET_KEY, so run it where the backend's settings are.
+// It signs in as somebody with full access, so run it where the backend's settings are.
 
-import { createRequire } from "node:module";
-const jwt = createRequire(import.meta.url)("jsonwebtoken");
+import { guestToken, readLogins, tokenFor } from "./check-login.mjs";
 
 const base = process.argv[2] ?? "http://localhost:8000";
-const secret = process.env.JWT_SECRET_KEY;
 let failed = 0;
 
 const check = (name, ok, detail) => {
@@ -37,12 +35,13 @@ async function connectScreen(token) {
   return heard;
 }
 
-if (!secret) {
-  console.log("FAIL  JWT_SECRET_KEY is not set, so the staff login cannot be checked");
+const owner = (await readLogins()).find(({ access }) => access.includes("full"));
+if (!owner) {
+  console.log("FAIL  nobody has full access, so the staff login cannot be checked");
   process.exit(1);
 }
-const staff = jwt.sign({ email: "release-check", role: "admin" }, secret, { expiresIn: "2m" });
-const guest = jwt.sign({ guest_email: "release-check" }, secret, { expiresIn: "2m" });
+const staff = tokenFor(owner);
+const guest = guestToken();
 
 const refused = (heard) => heard.includes("Please sign in") && !heard.includes("staff_ready");
 const none = await connectScreen();

@@ -153,7 +153,7 @@ export const fetchWebsiteBookings = answer(() => listBookings());
 export const fetchWebsiteSettings = answer(() => readForStaff());
 export const saveWebsiteSettings = answer((req) => saveSettings(req.body));
 export const switchWebsite = answer((req) => switchBookings(req.body?.open));
-export const cancelWebsiteBooking = answer(async (req) => {
-  await cancelAsDesk(codeOf(req.body?.code));
+export const cancelWebsiteBooking = answer(async ({ headers }) => {
+  await cancelAsDesk(codeOf(headers.bookingcode));
   return listBookings();
 });

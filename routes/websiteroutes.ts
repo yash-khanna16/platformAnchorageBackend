@@ -1,5 +1,6 @@
 import { Router } from "express";
 import * as controller from "../controllers/websitecontroller";
+import { askOwnPassword } from "../service/staff/login";
 
 // For everybody, under /api/site.
 export const siteRoutes = Router();
@@ -17,4 +18,4 @@ websiteAdminRoutes.get("/fetchWebsiteBookings", controller.fetchWebsiteBookings)
 websiteAdminRoutes.get("/fetchWebsiteSettings", controller.fetchWebsiteSettings);
 websiteAdminRoutes.post("/saveWebsiteSettings", controller.saveWebsiteSettings);
 websiteAdminRoutes.post("/switchWebsite", controller.switchWebsite);
-websiteAdminRoutes.post("/cancelWebsiteBooking", controller.cancelWebsiteBooking);
+websiteAdminRoutes.post("/cancelWebsiteBooking", askOwnPassword("/api/admin/website/cancelWebsiteBooking", "bookingcode"), controller.cancelWebsiteBooking);

@@ -3,7 +3,6 @@ import pool, { withTransaction } from "../db";
 import {
   getAllGuests,
   getNamedGuests,
-  getAdmin,
   addGuestQuery,
   fetchResv,
   addBookingDetails,
@@ -34,7 +33,6 @@ import {
   fetchMealsByBookingIdQuery,
   fetchBookingLogsQuery,
   addToAuditLogs,
-  fetchAdminByPass,
   getAuditLogsServiceQuery,
   fetchBookingDetailsQuery,
   fetchPassengerDetailsQuery,
@@ -183,16 +181,6 @@ export async function fetchAllGuests(): Promise<GuestData[]> {
 export async function fetchGuests(): Promise<QueryResult<any>> {
   try {
     const result = await pool.query(getAllGuests);
-    return result;
-  } catch (error) {
-    throw error;
-  }
-}
-
-export async function fetchAdmin(adminId: string): Promise<QueryResult<any>> {
-  try {
-    console.log("hello")
-    const result = await pool.query(getAdmin, [adminId]);
     return result;
   } catch (error) {
     throw error;
@@ -786,14 +774,6 @@ export async function addAuditLogsModal(newAuditData: { user: string, endpoint: 
     throw error;
   }
 }
-export async function fetchAdminByPassword(password: string) {
-  try {
-    const result = await pool.query(fetchAdminByPass, [password]);
-    return result.rows;
-  } catch (error) {
-    throw error;
-  }
-}
 export async function getAuditLogsServiceModel() {
   try {
     const result = await pool.query(getAuditLogsServiceQuery);
@@ -838,9 +818,6 @@ export async function fetchAllFeedbackModel() {
   try {
     const resultFeedback = await pool.query(fetchAllFeedbackQuery);
     const resultsOrderFeedback = await pool.query(fetchAllOrderFeedbackQuery);
-
-    console.log("result feedbacK: ", resultFeedback.rows);
-    console.log("order feedback: ", resultsOrderFeedback.rows);
 
     // Combine both results
     const combinedResults = [

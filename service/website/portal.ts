@@ -3,6 +3,7 @@
 // A website guest has the room alone, except for people the desk adds with the booking's code in
 // Remarks. When the desk moves, changes or deletes such a stay, the website follows.
 import type { PoolClient } from "pg";
+import pool from "../../db";
 import { isRealEmail } from "../ordering/mail";
 import { dayAfterChange, dayOf, range, tonight, wholeMinute } from "./days";
 import { readHouse } from "./house";
@@ -47,6 +48,12 @@ export function websiteClash(room: string, stay: Row, others: Row[], before?: Ti
 export async function websiteCodeOf(booking_id: string, db: Db): Promise<string | null> {
   const { rows } = await db.query("SELECT w.code FROM website_rooms r JOIN website_bookings w ON w.id = r.website_id WHERE r.booking_id = $1", [booking_id]);
   return rows[0]?.code ?? null;
+}
+
+// For the audit log.
+export async function guestOfCode(code: string): Promise<{ name?: string; phone?: string }> {
+  const { rows } = await pool.query("SELECT name, phone FROM website_bookings WHERE code = upper(trim($1))", [code]);
+  return rows[0] ?? {};
 }
 
 type Stay = Time & { room: string; name: string; phone: string; email: string };

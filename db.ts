@@ -16,6 +16,9 @@ const pool = new Pool({
   }
 });
 
+// The database closes connections when it restarts. Without this the whole server would stop.
+pool.on("error", (error: Error) => console.error("A database connection was lost:", error.message));
+
 export default pool;
 
 // Runs `work` as one transaction on ONE dedicated connection.

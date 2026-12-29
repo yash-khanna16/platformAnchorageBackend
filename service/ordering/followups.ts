@@ -32,7 +32,7 @@ export function planCheckInEmail(booking_id: string) {
 }
 
 // Marked before it is sent: a crash can skip a guest, but nobody gets it twice.
-// During a buffet nothing can be ordered, so the email waits until it ends.
+// While a buffet stops all orders, the email waits until it ends.
 export async function sendDueCheckInEmails(): Promise<number> {
   if (readClock(await getOrderingSettings()).phase === "buffet") return 0;
   const { rows } = await pool.query(

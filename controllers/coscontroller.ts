@@ -157,6 +157,8 @@ export const insertFeedbackCOS = async (req: Request, res: Response) => {
     const type = req.body.type as string;
     const rating = Number(req.body.rating as string);
     const comment = req.body.comment as string
+    // The old guest app sent 0 stars by mistake.
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).send({ message: "Choose 1 to 5 stars." });
 
     const result = await insertFeedBackCOSService(type, booking_id, rating, comment);
     res.status(200).send(result);

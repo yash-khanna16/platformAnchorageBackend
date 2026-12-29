@@ -16,7 +16,7 @@ import {
   fetchMovevment,
   fetchEachPassenger,
 } from "../controllers/movementcontroller";
-import { askDeletePassword } from "../middlewares/middleware";
+import { askOwnPassword } from "../service/staff/login";
 const router = Router();
 
 router.get("/fetchMovement", fetchMovevment);
@@ -28,10 +28,10 @@ router.post("/addCar", addCar);
 router.get("/deleteCar", deleteCar);
 router.post("/addDriver", addDriver);
 router.get("/deleteDriver", deleteDriver);
-router.get("/deletePassengerFromMovement", askDeletePassword("/api/movement/deletePassengerFromMovement", "passengerid"), deletePassengerFromMovement);
+router.get("/deletePassengerFromMovement", askOwnPassword("/api/movement/deletePassengerFromMovement", "passengerid"), deletePassengerFromMovement);
 router.get("/fetchAllCars", fetchAllCars);
 router.get("/fetchAllDrivers", fetchAllDrivers);
-router.get("/deleteMovementFromMovementId", askDeletePassword("/api/movement/deleteMovementFromMovementId", "movementid"), deleteMovementFromMovementId);
+router.get("/deleteMovementFromMovementId", askOwnPassword("/api/movement/deleteMovementFromMovementId", "movementid"), deleteMovementFromMovementId);
 router.get("/fetchEachPassenger", fetchEachPassenger);
 router.get("/fetchMovementByBookingId", fetchMovementByBookingId);
 router.get("/fetchEachPassenger", fetchEachPassenger);
