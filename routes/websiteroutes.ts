@@ -1,0 +1,20 @@
+import { Router } from "express";
+import * as controller from "../controllers/websitecontroller";
+
+// For everybody, under /api/site.
+export const siteRoutes = Router();
+siteRoutes.get("/start", controller.siteStart);
+siteRoutes.get("/rooms", controller.siteRooms);
+siteRoutes.post("/book", controller.siteBook);
+siteRoutes.post("/booking", controller.siteBooking);
+siteRoutes.post("/find", controller.siteFind);
+siteRoutes.post("/cancel", controller.siteCancel);
+siteRoutes.post("/request", controller.siteRequest);
+
+// For the desk, under /api/admin/website.
+export const websiteAdminRoutes = Router();
+websiteAdminRoutes.get("/fetchWebsiteBookings", controller.fetchWebsiteBookings);
+websiteAdminRoutes.get("/fetchWebsiteSettings", controller.fetchWebsiteSettings);
+websiteAdminRoutes.post("/saveWebsiteSettings", controller.saveWebsiteSettings);
+websiteAdminRoutes.post("/switchWebsite", controller.switchWebsite);
+websiteAdminRoutes.post("/cancelWebsiteBooking", controller.cancelWebsiteBooking);

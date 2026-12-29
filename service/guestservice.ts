@@ -46,10 +46,12 @@ import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
-import { withTransaction } from "../db";
+import pool, { withTransaction } from "../db";
 import { tellStaffOrdersChanged } from "../socket";
 import { priorityQueue } from "./priorityqueue";
 import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
+import { wholeMinute } from "./website/days";
+import { followOnWebsite, lockWebsiteBooking, websiteClash, websiteCodeOf } from "./website/portal";
 
 dotenv.config();
 
@@ -221,6 +223,8 @@ export function addBookingData(bookingData: {
         if (others.some((other: any) => isSameBooking(booking, other))) {
           throw new BookingRefused("This guest is already booked in this room for the same time. For another guest, change the name.");
         }
+        const clash = websiteClash(booking.room, booking, others);
+        if (clash) throw new BookingRefused(clash);
         if (roomIsFull(booking, others)) {
           throw new BookingRefused("This room is already booked for the given period of time");
         }
@@ -300,6 +304,7 @@ export async function editBookingData(bookingData: {
   let ordersMoved = false;
 
   await withTransaction(async (client) => {
+    const website_code = await lockWebsiteBooking(bookingData.bookingId, client);
     const stored = (await lockBooking(bookingData.bookingId, client)).rows[0];
     if (!stored) {
       const left = (await fetchBookingByBookingId(bookingData.bookingId)).rows.length > 0;
@@ -319,8 +324,12 @@ export async function editBookingData(bookingData: {
     await lockRoom(bookingData.room, client);
     const stay = { room: bookingData.room, checkin: changedRooms ? now : bookingData.checkin, checkout: bookingData.checkout };
     const others = (await findConflict(stay, client)).rows.filter((other: any) => other.booking_id !== bookingData.bookingId);
+    // Online check-in saves the second a guest arrived, the form only the minute.
+    const before = newRoom ? undefined : { checkin: new Date(wholeMinute(stored.checkin.getTime())), checkout: stored.checkout };
+    const clash = websiteClash(bookingData.room, { ...stay, remarks: bookingData.remarks, website_code }, others, before);
+    if (clash) throw new BookingRefused(clash);
     const accepted = newRoom && bookingData.fullRoomAccepted === true;
-    if (!accepted && roomIsFull(stay, others, newRoom ? undefined : stored)) {
+    if (!accepted && roomIsFull(stay, others, before)) {
       throw new BookingRefused("Four guests already share this room for some of this time.");
     }
 
@@ -335,6 +344,8 @@ export async function editBookingData(bookingData: {
       await leavePastMeals(bookingData.bookingId, past.booking_id, client);
       ordersMoved = await moveOpenOrders(bookingData.bookingId, bookingData.room, client);
     }
+    const { guest_name: name, guest_phone: phone, guest_email: email } = stored;
+    await followOnWebsite(bookingData.bookingId, { ...stored, name, phone, email }, { ...bookingData, phone: String(bookingData.phone) }, client);
   });
 
   if (!changedRooms) updateWelcomeEmail({ ...bookingData, booking_id: bookingData.bookingId }, previousEmail);
@@ -394,6 +405,7 @@ export async function fetchMigrationRooms(
     formData.checkout = new Date(formData.checkout);
     const currentTime = new Date();
     const allRooms: { room: string; active: boolean }[] = await fetchAllRooms();
+    const website_code = await websiteCodeOf(formData.booking_id, pool);
 
     // Use Promise.all directly without separate promise creation
     const roomConflictArray = (
@@ -415,8 +427,9 @@ export async function fetchMigrationRooms(
 
           const status = `${occupancy}/4`;
 
-          // Exclude fully occupied rooms
-          if (status === "4/4") {
+          // Exclude fully occupied rooms, and those where a guest from the website is or would be alone
+          const others = conflicts.filter((other: any) => other.booking_id !== formData.booking_id);
+          if (status === "4/4" || websiteClash(currentRoom.room, { ...formData, website_code }, others)) {
             return null;
           }
 
@@ -425,10 +438,7 @@ export async function fetchMigrationRooms(
             max_people: status,
             conflicts,
             // The page warns before a guest is moved into this room.
-            full: roomIsFull(
-              formData,
-              conflicts.filter((other: any) => other.booking_id !== formData.booking_id)
-            ),
+            full: roomIsFull(formData, others),
           };
         })
       )

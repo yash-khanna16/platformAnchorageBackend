@@ -120,8 +120,10 @@ export const deleteGuestDetails = "DELETE from guests where email=$1";
 
 // LEFT JOIN so the overlap/over-booking check sees every booking in the room,
 // matching the occupancy counter on the Manage Rooms page.
+// website_code tells the bookings made on the website, see service/website/portal.ts.
 export const findRoomConflict = `SELECT 
   b.*,
+  w.code AS website_code,
   ${guestDetailColumns("b", "g")}
 FROM (
   SELECT * FROM bookings
@@ -129,6 +131,8 @@ FROM (
   SELECT * FROM logs
 ) b
 LEFT JOIN guests g ON b.guest_email = g.email
+LEFT JOIN website_rooms wr ON wr.booking_id = b.booking_id
+LEFT JOIN website_bookings w ON w.id = wr.website_id
 WHERE b.room = $3
   AND (
     (b.checkin <= $1 AND b.checkout >= $2)
@@ -157,8 +161,9 @@ export const editGuestQuery = "Update guests set name=$2,phone=$3,company=$4,ves
 
 export const editGuestEmail = "Update guests set email=$1,name=$2,phone=$3,company=$4,vessel=$5,rank=$6,id=$7 where email=$8";
 
+// A guest from the website has the room alone, so it counts as full.
 export const findRoom =
-  "SELECT r.room , COUNT(b.room) AS status FROM rooms r LEFT JOIN bookings b ON r.room = b.room  AND $1 BETWEEN b.checkin AND b.checkout where r.active='true' GROUP BY r.room ORDER BY room";
+  "SELECT r.room , CASE WHEN COUNT(w.booking_id) > 0 THEN 4 ELSE COUNT(b.room) END AS status FROM rooms r LEFT JOIN bookings b ON r.room = b.room  AND $1 BETWEEN b.checkin AND b.checkout LEFT JOIN website_rooms w ON w.booking_id = b.booking_id where r.active='true' GROUP BY r.room ORDER BY room";
 
 export const addRoom = "insert into rooms (room,active) values($1,'true')";
 

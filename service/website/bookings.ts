@@ -1,0 +1,304 @@
+// Bookings made on the website.
+//
+// Every room of a booking is an ordinary row in `bookings`, so it is on all pages the desk
+// already uses. What the desk changes there counts here too, see portal.ts.
+import { randomBytes, randomInt, randomUUID } from "crypto";
+import type { PoolClient } from "pg";
+import pool, { withTransaction } from "../../db";
+import { addBooking, fetchBookingDetails, lockRoom } from "../../models/guestmodel";
+import { deleteMovementByBookingIdService } from "../movementservice";
+import { BadInput } from "../ordering/errors";
+import { noEmail } from "../ordering/mail";
+import { priorityQueue } from "../priorityqueue";
+import { addDays, count, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
+import { House, readHouse } from "./house";
+import { planEmails } from "./outbox";
+import { addUp, freeRooms, isOpen, nightPrices, readStock, Stock } from "./rooms";
+import { Plan, priceOn, readSettings, WebsiteSettings } from "./settings";
+
+type Db = Pick<PoolClient, "query">;
+
+// ---- Reading
+
+export type State = "confirmed" | "inside" | "over" | "cancelled";
+type Room = { booking_id: string; room: string; from: string; to: string; there: boolean; arrived: boolean; leaves: string | null };
+export type Booking = {
+  id: string;
+  code: string;
+  key: string;
+  state: State;
+  cancelled_by: string | null;
+  type: string;
+  typeName: string;
+  plan: Plan;
+  guests: number;
+  from: string;
+  to: string;
+  name: string;
+  phone: string;
+  email: string;
+  arrival: string | null;
+  company: string | null;
+  gstin: string | null;
+  rooms: Room[];
+  total: number;
+  created_at: Date;
+};
+
+const SELECT = `
+  SELECT w.*, r.rooms
+  FROM website_bookings w JOIN LATERAL (
+    SELECT json_agg(json_build_object(
+      'booking_id', r.booking_id, 'room', r.room, 'from', r.check_in, 'to', r.check_out,
+      'there', b.booking_id IS NOT NULL OR l.booking_id IS NOT NULL,
+      'arrived', b.document_url IS NOT NULL,
+      'leaves', coalesce(b.checkout, l.checkout)
+    ) ORDER BY r.nr) AS rooms
+    FROM website_rooms r LEFT JOIN bookings b USING (booking_id) LEFT JOIN logs l USING (booking_id)
+    WHERE r.website_id = w.id AND NOT r.removed
+  ) r ON true`;
+
+type Facts = { house: House; settings: WebsiteSettings; now: number };
+
+function stateOf(cancelled: boolean, rooms: Room[], from: string, { house, now }: Facts): State {
+  if (cancelled || !rooms.some((room) => room.there)) return "cancelled";
+  if (rooms.every((room) => !room.leaves || Date.parse(room.leaves) <= now)) return "over";
+  // Nobody can cancel a night that is over.
+  return rooms.some((room) => room.arrived) || tonight(now, house.times) > from ? "inside" : "confirmed";
+}
+
+// The prices agreed when booking. Nights the desk added later cost what they cost now.
+function totalOf({ prices, type, plan }: { prices: Record<string, number>; type: string; plan: Plan }, rooms: Room[], { house, settings }: Facts): number {
+  const agreed = Object.values(prices);
+  const nights = rooms.flatMap(({ from, to }) => nightsOf(from, to));
+  return addUp(house, nights.map((night) => prices[night] ?? priceOn(settings, type, plan, night) ?? agreed[agreed.length - 1]), 1).total;
+}
+
+function toBooking({ prices, status, ...row }: any, facts: Facts): Booking {
+  const rooms: Room[] = row.rooms;
+  const from = rooms.map((room) => room.from).sort()[0];
+  const to = rooms.map((room) => room.to).sort().reverse()[0];
+  const typeName = facts.house.types.find(({ id }) => id === row.type)?.name ?? row.type;
+  return { ...row, from, to, typeName, state: stateOf(status === "cancelled", rooms, from, facts), total: totalOf({ ...row, prices }, rooms, facts) };
+}
+
+async function readWhere(db: Db, where: string, values: unknown[], now = Date.now()): Promise<Booking[]> {
+  const facts = { house: await readHouse(db), settings: await readSettings(db), now };
+  const { rows } = await db.query(`${SELECT} WHERE ${where}`, values);
+  return rows.map((row) => toBooking(row, facts));
+}
+
+export const readById = async (id: string, db: Db = pool): Promise<Booking | undefined> => (await readWhere(db, "w.id = $1", [id]))[0];
+
+// ---- Booking
+
+export type NewBooking = {
+  id: string; // made by the guest's browser, so that sending twice can't book twice
+  type: string;
+  plan: Plan;
+  from: string;
+  to: string;
+  guests: number;
+  rooms: number;
+  name: string;
+  phone: string;
+  email: string;
+  arrival: string | null;
+  company: string | null;
+  gstin: string | null;
+  expect: number; // the total the guest saw
+};
+
+export type Refused = { ok: false; reason: "closed" | "taken" | "price" | "limit" | "not_found" | "inside" | "wait"; [more: string]: unknown };
+export type Found = { ok: true; booking: ReturnType<typeof forGuest> };
+
+export async function book(input: NewBooking, now = Date.now()): Promise<Found | Refused> {
+  const done = await withTransaction((db) => bookOnce(db, input, now));
+  if ("ok" in done) return done;
+  // Two hours before check-in comes the same welcome email as for every guest.
+  if (done.isNew) priorityQueue.enqueue((await fetchBookingDetails(done.booking.rooms[0].booking_id))[0]);
+  return { ok: true, booking: forGuest(done.booking) };
+}
+
+async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booking: Booking; isNew: boolean } | Refused> {
+  await db.query("SET LOCAL lock_timeout = '10s'");
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('website'))"); // website guests take turns
+
+  const before = await sentBefore(db, input, now);
+  if (before) return { booking: before, isNew: false };
+
+  const stock = await readStock(db, now);
+  if (!isOpen(stock)) return { ok: false, reason: "closed" };
+  const prices = nightPrices(stock.settings, input.type, input.plan, input.from, input.to);
+  if (!prices || freeRooms(stock, input.type, input.from, input.to).length < input.rooms) return { ok: false, reason: "taken" };
+  const nights = Object.values(prices);
+  const quote = addUp(stock.house, nights, input.rooms);
+  if (quote.total !== input.expect) return { ok: false, reason: "price", quote };
+  // Nothing is paid in advance, so one mobile number can't block room after room.
+  const open = await readWhere(db, "w.phone = $1 AND w.status = 'confirmed'", [input.phone], now);
+  if (open.filter(({ state }) => state === "confirmed" || state === "inside").length >= stock.house.limits.openBookings) return { ok: false, reason: "limit" };
+
+  const rooms = await claimRooms(db, stock, input);
+  if (!rooms) return { ok: false, reason: "taken" };
+  const code = await newCode(db);
+  await db.query(
+    `INSERT INTO website_bookings (id, code, key, type, plan, guests, name, phone, email, arrival, company, gstin, prices)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.guests, input.name, input.phone, input.email,
+      input.arrival, input.company, input.gstin, JSON.stringify(prices)]
+  );
+  await writeRows(db, input, code, rooms, addUp(stock.house, nights, 1).total, stock);
+  await planEmails(db, input.id, ["booked", "booked_desk"]);
+  return { booking: (await readWhere(db, "w.id = $1", [input.id], now))[0], isNew: true };
+}
+
+// The same booking once more: tapped twice, sent again after the internet was gone, or sent from a
+// second tab.
+async function sentBefore(db: Db, input: NewBooking, now: number): Promise<Booking | null> {
+  const found = await readWhere(
+    db,
+    "w.id = $1 OR (w.phone = $2 AND w.email = $3 AND lower(w.name) = lower($4) AND w.status = 'confirmed' AND w.created_at > $5)",
+    [input.id, input.phone, input.email, input.name, new Date(now - 30 * 60 * 1000)],
+    now
+  );
+  const same = (one: Booking) =>
+    one.type === input.type && one.plan === input.plan && one.guests === input.guests && one.rooms.length === input.rooms && one.from === input.from && one.to === input.to;
+  const sent = found.find(({ id }) => id === input.id);
+  // The page asks for a new number whenever the guest chooses something else.
+  if (sent && !same(sent)) throw new BadInput("Please reload the page and book again.");
+  return sent ?? found.find(same) ?? null;
+}
+
+// The desk takes the same lock before it adds or moves somebody. After it, nobody else can slip in.
+async function claimRooms(db: Db, stock: Stock, { type, from, to, rooms }: NewBooking): Promise<string[] | null> {
+  const claimed: string[] = [];
+  const { checkin, checkout } = hoursOf(from, to, stock.now, stock.house.times);
+  for (const room of freeRooms(stock, type, from, to)) {
+    await lockRoom(room, db);
+    const { rows } = await db.query("SELECT 1 FROM bookings WHERE room = $1 AND checkin < $3 AND checkout > $2 LIMIT 1", [room, checkin, checkout]);
+    if (rows.length === 0) claimed.push(room);
+    if (claimed.length === rooms) return claimed;
+  }
+  return null;
+}
+
+// Letters and digits that can't be mixed up on the phone. No vowels, so it never spells a word.
+const SIGNS = "23456789BCDFGHJKMNPQRSTVWXZ";
+async function newCode(db: Db): Promise<string> {
+  for (;;) {
+    const code = Array.from({ length: 5 }, () => SIGNS[randomInt(SIGNS.length)]).join("");
+    // Never only digits, or a phone number in Remarks could be taken for it.
+    if (!/\d/.test(code) || !/[A-Z]/.test(code)) continue;
+    const { rows } = await db.query("SELECT 1 FROM website_bookings WHERE code = $1", [code]);
+    if (rows.length === 0) return code;
+  }
+}
+
+// What the desk sees. "Rs", because the printed check-in form has no rupee sign.
+async function writeRows(db: Db, input: NewBooking, code: string, rooms: string[], each: number, { house, now }: Stock) {
+  const { checkin, checkout } = hoursOf(input.from, input.to, now, house.times);
+  for (const [index, room] of rooms.entries()) {
+    const booking_id = randomUUID();
+    const guests = Math.floor(input.guests / rooms.length) + (index < input.guests % rooms.length ? 1 : 0);
+    const remarks = [
+      `Website ${code}`,
+      rooms.length > 1 && `room ${index + 1} of ${rooms.length}`,
+      count(guests, "guest"),
+      input.plan === "breakfast" && "breakfast included",
+      `collect Rs ${each.toLocaleString("en-IN")} for ${count(nightsBetween(input.from, input.to), "night")}`,
+    ];
+    const additional = [input.arrival && `Arrives ${input.arrival}`, input.company && `GST invoice: ${input.company}, ${input.gstin}`];
+    // Only the first room carries the email, or every email about the stay would come once per room.
+    const email = index === 0 ? input.email : noEmail();
+    await db.query("INSERT INTO website_rooms (booking_id, website_id, nr, room, check_in, check_out) VALUES ($1, $2, $3, $4, $5, $6)", [
+      booking_id, input.id, index + 1, room, input.from, input.to,
+    ]);
+    await addBooking(
+      {
+        booking_id, checkin, checkout, email, room,
+        meal_veg: 0,
+        meal_non_veg: 0,
+        breakfast: input.plan === "breakfast" ? guests : 0,
+        remarks: remarks.filter(Boolean).join(", "),
+        additional: additional.filter(Boolean).join(". "),
+        name: input.name,
+        phone: input.phone,
+        company: "WEBSITE",
+      },
+      db as PoolClient
+    );
+    // Somebody we know keeps the details the desk has saved. A stranger could type any email.
+    await db.query("INSERT INTO guests (email, name, phone, company, vessel, rank, id) VALUES ($1, $2, $3, 'WEBSITE', '', '', '') ON CONFLICT (email) DO NOTHING", [
+      email, input.name, input.phone,
+    ]);
+  }
+}
+
+// ---- What the guest sees. Never the room number: the desk may still change it.
+
+export const forGuest = ({ code, key, state, type, typeName, plan, guests, rooms, from, to, name, phone, email, total }: Booking) => ({
+  code, key, state, type, typeName, plan, guests, rooms: rooms.length, from, to, name, phone, email, total,
+});
+
+export async function openBooking(code: string, key: string): Promise<Found | Refused> {
+  const [booking] = await readWhere(pool, "w.code = $1 AND w.key = $2", [code, key]);
+  return booking ? { ok: true, booking: forGuest(booking) } : { ok: false, reason: "not_found" };
+}
+
+const lastTen = (phone: string) => phone.replace(/\D/g, "").slice(-10);
+
+// Doesn't say whether the code or the number was wrong.
+export async function findBooking(code: string, phone: string): Promise<Found | Refused> {
+  const [booking] = await readWhere(pool, "w.code = $1", [code]);
+  return booking && lastTen(booking.phone) === lastTen(phone) ? { ok: true, booking: forGuest(booking) } : { ok: false, reason: "not_found" };
+}
+
+// ---- Cancelling
+
+export async function cancelAsGuest(code: string, key: string): Promise<Found | Refused> {
+  const { rows } = await pool.query("SELECT id FROM website_bookings WHERE code = $1 AND key = $2", [code, key]);
+  if (!rows[0]) return { ok: false, reason: "not_found" };
+  const booking = await cancel(rows[0].id, "guest");
+  return booking.state === "cancelled" ? { ok: true, booking: forGuest(booking) } : { ok: false, reason: "inside" };
+}
+
+export async function cancelAsDesk(code: string): Promise<void> {
+  const { rows } = await pool.query("SELECT id FROM website_bookings WHERE code = $1", [code]);
+  if (!rows[0]) throw new BadInput("This booking is not there any more. Please reload the page.");
+  const booking = await cancel(rows[0].id, "desk");
+  if (booking.state !== "cancelled") throw new BadInput("This stay is over, so it can't be cancelled any more.");
+}
+
+// A guest can cancel until they arrive, the desk until the stay is over. Once more changes nothing.
+async function cancel(id: string, by: "guest" | "desk"): Promise<Booking> {
+  const { booking, gone } = await withTransaction(async (db) => {
+    await db.query("SELECT 1 FROM website_bookings WHERE id = $1 FOR UPDATE", [id]);
+    // Waits for somebody who is checking in or changing the stay at this very moment.
+    await db.query("SELECT 1 FROM bookings WHERE booking_id IN (SELECT booking_id FROM website_rooms WHERE website_id = $1) ORDER BY booking_id FOR UPDATE", [id]);
+    const before = (await readById(id, db)) as Booking;
+    if (before.state === "cancelled" || before.state === "over" || (by === "guest" && before.state !== "confirmed")) return { booking: before, gone: [] };
+
+    const gone = before.rooms.map(({ booking_id }) => booking_id);
+    await db.query("DELETE FROM meals WHERE booking_id = ANY($1)", [gone]);
+    await db.query("DELETE FROM bookings WHERE booking_id = ANY($1)", [gone]);
+    await db.query("UPDATE website_bookings SET status = 'cancelled', cancelled_by = $2, cancelled_at = now() WHERE id = $1", [id, by]);
+    await planEmails(db, id, ["cancelled", "cancelled_desk"]);
+    return { booking: (await readById(id, db)) as Booking, gone };
+  });
+  for (const booking_id of gone) {
+    priorityQueue.removeById(booking_id);
+    // A trip without its guest would only confuse the driver. The booking itself is gone either way.
+    await deleteMovementByBookingIdService(booking_id).catch((error) => console.error("A trip of a cancelled stay is left:", error));
+  }
+  return booking;
+}
+
+// ---- For the desk
+
+export async function listBookings(now = Date.now()) {
+  const lately = addDays(dayOf(now), -30);
+  const bookings = await readWhere(pool, "EXISTS (SELECT 1 FROM website_rooms x WHERE x.website_id = w.id AND x.check_out >= $1)", [lately], now);
+  return bookings
+    .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
+    .map(({ id, key, rooms, ...booking }) => ({ ...booking, rooms: rooms.map(({ room }) => room) }));
+}
