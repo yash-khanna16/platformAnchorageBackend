@@ -47,6 +47,9 @@ export async function getOrderingSettings(db: Pick<PoolClient, "query"> = pool):
 
 export async function saveOrderingSettings(value: unknown): Promise<OrderingSettings> {
   const settings = checkSettings(value);
+  // "7 pm to 10 am" is a slip, and it would stop all orders through the night. Until midnight is fine.
+  const slip = settings.buffets.find((one) => one.days !== "off" && one.to < one.from && one.to !== "00:00");
+  if (slip) throw new BadInput(`${slip.name} ends before it starts. Please check am and pm.`);
   await pool.query(
     `INSERT INTO settings (key, value) VALUES ('ordering', $1)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, modified_at = now()`,
