@@ -45,7 +45,7 @@ import { v4 as uuidv4 } from "uuid";
 import { withTransaction } from "../db";
 import { tellStaffOrdersChanged } from "../socket";
 import { priorityQueue } from "./priorityqueue";
-import { fillWelcomeText, sender } from "./ordering/mail";
+import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 
 dotenv.config();
 
@@ -444,14 +444,14 @@ export async function restoreWelcomeEmails() {
 }
 
 export async function triggerBooking(booking: BookingData) {
-  if (!booking.email.includes("@chotahaathi.com")) {
+  if (isRealEmail(booking.email)) {
     const result = await fetchEmailTemplate("welcome");
     let content: string = result.content;
     content = fillWelcomeText(content, booking);
     const subject = result.subject;
     const mailOptions = {
       from: sender(process.env.NODE_MAIL_FROM_EMAIL),
-      to: booking.email,
+      to: booking.email.trim(),
       subject: subject,
       text: content,
     };
