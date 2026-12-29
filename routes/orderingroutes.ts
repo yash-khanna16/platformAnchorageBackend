@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { cart, checkCode, code, confirm, menu, myStay, order, orders, rate } from "../controllers/orderingcontroller";
+import { cart, checkCode, checkin, code, confirm, menu, myStay, order, orders, photo, rate, waiting } from "../controllers/orderingcontroller";
 const router = Router();
 
 router.get("/menu", menu);
@@ -11,5 +11,8 @@ router.post("/code/check", checkCode);
 router.get("/orders", orders);
 router.post("/rate", rate);
 router.get("/stay", myStay);
+router.get("/checkin", waiting);
+router.post("/checkin", checkin);
+router.post("/checkin/photo", photo);
 
 export default router;

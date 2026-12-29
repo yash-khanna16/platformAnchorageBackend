@@ -92,35 +92,39 @@ const shortName = (name: string) => {
   return all.length > 1 ? `${all[0]} ${all[all.length - 1][0]}.` : all[0] ?? "Guest";
 };
 
+type Named = { booking_id: string; name: string };
+const fullName = (guest: Named) => words(guest.name).join(" ");
+
+// "Ravi K.", and in full where two would look the same.
+export function shortNames(guests: Named[]): string[] {
+  const short = guests.map((guest) => shortName(guest.name));
+  return guests.map((guest, index) => (short.filter((name) => name === short[index]).length > 1 ? fullName(guest) : short[index]));
+}
+
+// The same name twice in a room is one person.
+export const oncePerPerson = <T extends Named>(guests: T[]): T[] =>
+  guests.filter((guest, index) => guests.findIndex((other) => fullName(other) === fullName(guest)) === index);
+
+// A key for lists of names that gives nothing away.
+export const personKey = (guest: Named) =>
+  createHmac("sha256", process.env.JWT_SECRET_KEY as string).update(`who:${guest.booking_id}`).digest("hex").slice(0, 20);
+
+export const tokenFor = (guest: Named) => jwt.sign({ guest: guest.booking_id }, process.env.JWT_SECRET_KEY as string);
+
 // ---- Confirming
-
-// A key for the "Who is ordering?" list that gives nothing away.
-const personKey = (stay: Stay) =>
-  createHmac("sha256", process.env.JWT_SECRET_KEY as string).update(`who:${stay.booking_id}`).digest("hex").slice(0, 20);
-
-const personOf = (stay: Stay) => words(stay.name).join(" ");
 
 // `matches` are the stays that fit the number or the email. Newest first.
 function pickPerson(matches: Stay[], who: unknown): Confirmed | Refused {
   const here = matches.filter((stay) => stay.state === "now");
   if (here.length === 0) return matches.some((stay) => stay.state === "later") ? { ok: false, reason: "not_yet" } : { ok: false, reason: "ended" };
 
-  // The same name twice is one person.
-  const people = here.filter((stay, index) => here.findIndex((other) => personOf(other) === personOf(stay)) === index);
+  const people = oncePerPerson(here);
   const chosen = people.length === 1 ? people[0] : people.find((stay) => personKey(stay) === who);
   if (!chosen) {
-    const short = people.map((stay) => shortName(stay.name));
-    return {
-      ok: false,
-      reason: "who",
-      people: people.map((stay, index) => ({
-        id: personKey(stay),
-        name: short.filter((name) => name === short[index]).length > 1 ? personOf(stay) : short[index],
-      })),
-    };
+    const names = shortNames(people);
+    return { ok: false, reason: "who", people: people.map((stay, index) => ({ id: personKey(stay), name: names[index] })) };
   }
-  const token = jwt.sign({ guest: chosen.booking_id }, process.env.JWT_SECRET_KEY as string);
-  return { ok: true, token, name: firstName(chosen.name) ?? "" };
+  return { ok: true, token: tokenFor(chosen), name: firstName(chosen.name) ?? "" };
 }
 
 // The last 4 digits of every number in the field. Some hold two.

@@ -5,6 +5,7 @@
 // `ok: false` and a `reason`. 400 means the request itself is broken, 500 that we failed.
 import { NextFunction, Request, Response } from "express";
 import pool from "../db";
+import { checkIn, namePhoto, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
 import { readMenu } from "../service/ordering/menu";
@@ -74,6 +75,27 @@ export const rate = forGuest(async (stay, req) => {
   const stars = req.body?.stars;
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new BadInput("Choose 1 to 5 stars.");
   return rateOrder(stay, String(req.body?.order ?? ""), stars);
+});
+
+// ---- Online check-in
+
+export const waiting = answer((req) => whoIsWaiting(roomOf(req)));
+export const photo = answer((req) => {
+  const type = text(req.body?.type, "The kind of file");
+  if (!/^[a-z0-9]{2,5}$/.test(type)) throw new BadInput("This kind of file can't be used.");
+  return namePhoto(roomOf(req), text(req.body?.person, "The guest"), type);
+});
+export const checkin = answer((req) => {
+  const { person, front, back, email, signIn } = req.body ?? {};
+  const typed = email ? text(email, "The email").toLowerCase() : null;
+  if (typed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) throw new BadInput("Enter the whole email address.");
+  return checkIn(roomOf(req), {
+    person: text(person, "The guest"),
+    front: text(front, "The photo"),
+    back: back ? text(back, "The photo of the back") : null,
+    email: typed,
+    signIn: signIn === true,
+  });
 });
 
 // ---- For staff, under /api/admin/cos

@@ -12,6 +12,7 @@ import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
 import orderingroutes from "./routes/orderingroutes";
+import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startThankYouEmails } from "./service/ordering/followups";
 import cron from "node-cron";
 import pool from "./db";
@@ -374,6 +375,13 @@ function deleteS3Object(bucket: string, key: string): Promise<void> {
     });
   });
 }
+
+// At the same time as the documents above: the photos that no booking knows about.
+cron.schedule("0 12 * * *", () => {
+  deleteOldPhotos((name) => deleteS3Object(BUCKET_NAME as string, name)).catch((error) =>
+    console.error("Error deleting old check-in photos:", error)
+  );
+});
 
 // Schedule the job to run at 12:00 AM every day
 cron.schedule("0 0 * * *", () => {
