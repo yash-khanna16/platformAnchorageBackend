@@ -141,7 +141,8 @@ export async function placeOrder(token: unknown, order: NewOrder) {
     const first = await db.query("SELECT order_id FROM orders WHERE order_key = $1", [order_key]);
     if (first.rows[0]) return { ok: true as const, order: String(first.rows[0].order_id), again: true };
 
-    const { cart, lines, applied } = await price(stay, order.kind, order.items, db, true);
+    const { cart: priced, lines, applied } = await price(stay, order.kind, order.items, db, true);
+    const cart = { confirmed: true, ...priced }; // or the app would ask who they are once more
     // Never charge anything but what the button said.
     if (cart.phase === "buffet" || cart.phase === "stopped") return { ok: false as const, reason: "closed", cart };
     if (!cart.canOrder || cart.out.length > 0 || cart.total !== order.expect) return { ok: false as const, reason: "changed", cart };
