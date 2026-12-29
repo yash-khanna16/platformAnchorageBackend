@@ -115,17 +115,24 @@ export type Found = { ok: true; booking: ReturnType<typeof forGuest> };
 export async function book(input: NewBooking, now = Date.now()): Promise<Found | Refused> {
   const done = await withTransaction((db) => bookOnce(db, input, now));
   if ("ok" in done) return done;
-  // Two hours before check-in comes the same welcome email as for every guest.
-  if (done.isNew) priorityQueue.enqueue((await fetchBookingDetails(done.booking.rooms[0].booking_id))[0]);
+  if (done.changed) {
+    // Two hours before check-in comes the same welcome email as for every guest.
+    const { booking_id } = done.booking.rooms[0];
+    priorityQueue.removeById(booking_id);
+    priorityQueue.enqueue((await fetchBookingDetails(booking_id))[0]);
+  }
   return { ok: true, booking: forGuest(done.booking) };
 }
 
-async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booking: Booking; isNew: boolean } | Refused> {
+async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booking: Booking; changed: boolean } | Refused> {
   await db.query("SET LOCAL lock_timeout = '10s'");
   await db.query("SELECT pg_advisory_xact_lock(hashtext('website'))"); // website guests take turns
 
   const before = await sentBefore(db, input, now);
-  if (before) return { booking: before, isNew: false };
+  if (before) {
+    const changed = await correct(db, before, input);
+    return { booking: changed ? ((await readById(before.id, db)) as Booking) : before, changed };
+  }
 
   const stock = await readStock(db, now);
   if (!isOpen(stock)) return { ok: false, reason: "closed" };
@@ -149,7 +156,7 @@ async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booki
   );
   await writeRows(db, input, code, rooms, addUp(stock.house, nights, 1).total, stock);
   await planEmails(db, input.id, ["booked", "booked_desk"]);
-  return { booking: (await readWhere(db, "w.id = $1", [input.id], now))[0], isNew: true };
+  return { booking: (await readWhere(db, "w.id = $1", [input.id], now))[0], changed: true };
 }
 
 // The same booking once more: tapped twice, sent again after the internet was gone, or sent from a
@@ -167,6 +174,21 @@ async function sentBefore(db: Db, input: NewBooking, now: number): Promise<Booki
   // The page asks for a new number whenever the guest chooses something else.
   if (sent && !same(sent)) throw new BadInput("Please reload the page and book again.");
   return sent ?? found.find(same) ?? null;
+}
+
+// The answer to the first try got lost, and the guest corrected the name, the number or the email
+// before trying again. Without this they would wait for an email that went to the wrong address.
+async function correct(db: Db, booking: Booking, input: NewBooking): Promise<boolean> {
+  const { id, name, phone, email, company, gstin } = input;
+  const slip = booking.id === id && booking.state === "confirmed" && [booking.name !== name, booking.phone !== phone, booking.email !== email, booking.company !== company, booking.gstin !== gstin];
+  if (!slip || !slip.some(Boolean)) return false;
+  const rooms = booking.rooms.map(({ booking_id }) => booking_id);
+  await db.query("UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7 WHERE id = $1", [id, name, phone, email, input.arrival, company, gstin]);
+  await db.query("UPDATE bookings SET guest_name = $2, guest_phone = $3, additional_info = $4 WHERE booking_id = ANY($1)", [rooms, name, phone, wishes(input)]);
+  await db.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [rooms[0], email]);
+  await rememberGuest(db, email, input);
+  await planEmails(db, id, ["booked", "booked_desk"]);
+  return true;
 }
 
 // The desk takes the same lock before it adds or moves somebody. After it, nobody else can slip in.
@@ -207,7 +229,6 @@ async function writeRows(db: Db, input: NewBooking, code: string, rooms: string[
       input.plan === "breakfast" && "breakfast included",
       `collect Rs ${each.toLocaleString("en-IN")} for ${count(nightsBetween(input.from, input.to), "night")}`,
     ];
-    const additional = [input.arrival && `Arrives ${input.arrival}`, input.company && `GST invoice: ${input.company}, ${input.gstin}`];
     // Only the first room carries the email, or every email about the stay would come once per room.
     const email = index === 0 ? input.email : noEmail();
     await db.query("INSERT INTO website_rooms (booking_id, website_id, nr, room, check_in, check_out) VALUES ($1, $2, $3, $4, $5, $6)", [
@@ -220,19 +241,23 @@ async function writeRows(db: Db, input: NewBooking, code: string, rooms: string[
         meal_non_veg: 0,
         breakfast: input.plan === "breakfast" ? guests : 0,
         remarks: remarks.filter(Boolean).join(", "),
-        additional: additional.filter(Boolean).join(". "),
+        additional: wishes(input),
         name: input.name,
         phone: input.phone,
         company: "WEBSITE",
       },
       db as PoolClient
     );
-    // Somebody we know keeps the details the desk has saved. A stranger could type any email.
-    await db.query("INSERT INTO guests (email, name, phone, company, vessel, rank, id) VALUES ($1, $2, $3, 'WEBSITE', '', '', '') ON CONFLICT (email) DO NOTHING", [
-      email, input.name, input.phone,
-    ]);
+    await rememberGuest(db, email, input);
   }
 }
+
+const wishes = ({ arrival, company, gstin }: NewBooking): string =>
+  [arrival && `Arrives ${arrival}`, company && `GST invoice: ${company}, ${gstin}`].filter(Boolean).join(". ");
+
+// Somebody we know keeps the details the desk has saved. A stranger could type any email.
+const rememberGuest = (db: Db, email: string, { name, phone }: NewBooking) =>
+  db.query("INSERT INTO guests (email, name, phone, company, vessel, rank, id) VALUES ($1, $2, $3, 'WEBSITE', '', '', '') ON CONFLICT (email) DO NOTHING", [email, name, phone]);
 
 // ---- What the guest sees. Never the room number: the desk may still change it.
 

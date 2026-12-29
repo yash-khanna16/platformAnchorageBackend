@@ -12,13 +12,32 @@ export type RoomType = {
   photos: string[];
 };
 
+// What the website says about this guesthouse. A part that is missing is left out there. Photos are
+// names of files in the website's folder house/photos.
+export type Site = {
+  headline: string;
+  line: string; // under the headline
+  about: string; // for Google and for the link in a chat
+  cover: Photo;
+  has: [icon: string, text: string][];
+  meals?: Photo & { title: string; times: [meal: string, time: string][] };
+  where?: Photo & { near: [place: string, distance: string][]; map: string };
+  companies?: Photo;
+  rules: string[]; // {checkIn} and {checkOut} stand for the times
+  software?: boolean; // only the maker of this software has a page about it
+};
+type Photo = { photo: string; alt: string };
+
 export type House = {
   name: string;
   sender: string; // short, as the sender of emails
   phone: string;
+  email?: string; // for guests, on the contact page
   address: string;
+  company?: { name: string; gstin?: string }; // the registered business behind it
   website: string;
   logo: string;
+  site: Site;
   times: Times;
   types: RoomType[];
   taxes: { upTo?: number; percent: number }[]; // by the price of a night, the last one without a limit

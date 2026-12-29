@@ -96,14 +96,14 @@ const lastDay = ({ now, house }: Stock) => addDays(dayOf(now), house.limits.days
 // The first page and the calendar.
 export function start(stock: Stock) {
   const { now, house, settings } = stock;
-  const { name, phone, address, times, limits } = house;
+  const { name, phone, email, address, company, website, site, times, limits } = house;
   const types = onSale(stock);
   const first = tonight(now, times);
   const last = lastDay(stock);
   const nights = nightsOf(first, addDays(last, limits.nights));
   return {
     open: isOpen(stock),
-    house: { name, phone, address, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
+    house: { name, phone, email, address, company, website, site, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
     arrivals: arrivals(times),
     limits,
     today: dayOf(now),
@@ -112,7 +112,9 @@ export function start(stock: Stock) {
     full: nights.filter((night) => !types.some(({ id }) => freeRooms(stock, id, night, addDays(night, 1)).length > 0)),
     types: types.map((type) => {
       const { room, breakfast } = settingsOf(settings, type.id).prices;
-      return { ...type, from: addUp(house, [(room ?? breakfast) as number], 1).total };
+      const night = (price: number | null) => (price === null ? null : addUp(house, [price], 1).total);
+      // One room for one night. On some of the coming days it may cost something else.
+      return { ...type, night: { room: night(room), breakfast: night(breakfast) }, varies: settings.other.some(({ type: id, to }) => id === type.id && to >= first) };
     }),
   };
 }
