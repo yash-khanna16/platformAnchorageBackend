@@ -17,6 +17,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "taxes": [{ "upTo": 7500, "percent": 5 }, { "percent": 18 }],
   "limits": { "rooms": 3, "nights": 30, "daysAhead": 180, "openBookings": 2 },
   "site": {
+    "title": "Captain Vishal Khanna’s Anchorage, guest house in Vasant Kunj, Delhi",
     "headline": "Drop anchor in Delhi.",
     "line": "A guest house in Vasant Kunj, 10 km from the airport.",
     "about": "Guest house in Vasant Kunj, 10 km from Delhi airport. Book online, pay when you arrive.",
@@ -39,7 +40,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
       "photo": "standard-3",
       "alt": "Trees beside a balcony",
       "near": [["Airport Terminal 3", "10 km"], ["Airport Terminal 2", "11 km"]],
-      "map": "https://www.google.com/maps/search/?api=1&query=Captain+Vishal+Khanna%27s+Anchorage+Vasant+Kunj"
+      "map": "https://www.google.com/maps/search/?api=1&query=Captain+Vishal+Khanna%27s+Anchorage%2C+A-21+Shanti+Kunj+Extension%2C+Church+Road%2C+Vasant+Kunj%2C+New+Delhi+110070"
     },
     "companies": { "photo": "dining", "alt": "The dining hall" },
     "rules": [

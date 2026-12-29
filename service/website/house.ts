@@ -15,6 +15,7 @@ export type RoomType = {
 // What the website says about this guesthouse. A part that is missing is left out there. Photos are
 // names of files in the website's folder house/photos.
 export type Site = {
+  title?: string; // for Google, with what the house is and where
   headline: string;
   line: string; // under the headline
   about: string; // for Google and for the link in a chat
