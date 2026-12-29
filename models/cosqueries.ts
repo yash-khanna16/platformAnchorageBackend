@@ -91,7 +91,10 @@ export const updateFeedbackQuery = "UPDATE orders SET rating = $1, feedback = $2
 
 export const fetchFeedbackCOSQuery = `SELECT * FROM feedback where booking_id = $1;`;
 
-export const insertFeedbackCOSQuery = `INSERT INTO feedback (type, booking_id, rating, comment, last_modified) VALUES ($1,$2,$3,$4,$5);`;
+// Only for a stay that exists. The booking number comes from a link, so it can be anything.
+export const insertFeedbackCOSQuery = `INSERT INTO feedback (type, booking_id, rating, comment, last_modified)
+  SELECT $1::varchar, $2::varchar, $3::int, $4::varchar, $5::timestamptz
+  WHERE EXISTS (SELECT 1 FROM bookings WHERE booking_id = $2 UNION ALL SELECT 1 FROM logs WHERE booking_id = $2);`;
 
 export const fetchItemRestrictionQuery = `
 SELECT

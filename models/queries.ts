@@ -100,9 +100,21 @@ AND (
 
 export const fetchGuest = "Select * from guests where email=$1";
 
+export const fetchGuestAnyCase = "SELECT * FROM guests WHERE LOWER(TRIM(email)) = LOWER(TRIM($1::varchar))";
+
+export const lockBookingQuery = "SELECT * FROM bookings WHERE booking_id = $1 FOR UPDATE";
+
+// After a room change: the meals before today were eaten during the time in the old room.
+export const leavePastMealsQuery = "UPDATE meals SET booking_id = $2 WHERE booking_id = $1 AND date < CURRENT_DATE";
+
+// After a room change: food that is still on its way goes to the new room.
+export const moveOpenOrdersQuery = "UPDATE orders SET room = $2 WHERE booking_id = $1 AND status IN ('Placed', 'Accepted')";
+
 export const fetchRooms = "Select * from rooms where active='true' ORDER BY room";
 
 export const deleteBooking = "DELETE from bookings where booking_id=$1";
+
+export const deleteMealsOfBooking = "DELETE FROM meals WHERE booking_id = $1";
 
 export const deleteGuestDetails = "DELETE from guests where email=$1";
 
@@ -150,7 +162,7 @@ export const findRoom =
 
 export const addRoom = "insert into rooms (room,active) values($1,'true')";
 
-export const getRoom = "select * from rooms where room = $1";
+export const getRoom = "SELECT * FROM rooms WHERE LOWER(TRIM(room)) = LOWER($1::varchar) ORDER BY active DESC";
 
 export const setActive = "update rooms set active='true' where room =$1";
 
@@ -201,16 +213,18 @@ export const fetchMealsByDateQuery = `
     FROM bookings AS b
     LEFT JOIN meals AS m ON b.booking_id = m.booking_id AND m.date = $1
     LEFT JOIN guests AS g ON b.guest_email = g.email
-    WHERE b.checkin::date <= $1::date AND b.checkout::date >= $1::date;`;
+    WHERE b.checkin::date <= $1::date AND b.checkout::date >= $1::date
+      -- on the day of a room change the guest is listed once, with the new room (the seconds: see staysSql.ts)
+      AND NOT (m.booking_id IS NULL AND EXTRACT(SECOND FROM b.checkout) > 0 AND b.checkout::date = $1::date);`;
 
 export const fetchMealsByBookingIdQuery = `SELECT * FROM meals where booking_id = $1 ORDER BY date`;
 
 export const fetchMealsByBookingIdAnDateQuery = `SELECT * FROM meals where booking_id = $1 AND date=$2::date`;
 
 export const fetchBookingLogsQuery = `
-SELECT logs.*, guests.*, ${guestDetailColumns("logs", "guests")}
+SELECT logs.*, guests.*, logs.guest_email AS email, ${guestDetailColumns("logs", "guests")}
 FROM logs
-JOIN guests ON guests.email = logs.guest_email`;
+LEFT JOIN guests ON guests.email = logs.guest_email`;
 
 export const addToAuditLogs = "insert into audit_logs(audit_id,time,author,api_call,name,phone)values($1,$2,$3,$4,$5,$6)";
 
@@ -243,7 +257,7 @@ export const fetchAllFeedbackQuery = `
     UNION
     SELECT * FROM logs
   ) AS b ON f.booking_id = b.booking_id 
-  JOIN guests AS g ON b.guest_email = g.email
+  LEFT JOIN guests AS g ON b.guest_email = g.email
 `;
 
 
@@ -262,7 +276,7 @@ export const fetchAllOrderFeedbackQuery = `
     UNION
     SELECT * FROM logs
   ) AS b ON b.booking_id = o.booking_id 
-  JOIN guests AS g ON b.guest_email = g.email
+  LEFT JOIN guests AS g ON b.guest_email = g.email
   WHERE o.rating != -1
 `;
 
@@ -278,4 +292,4 @@ JOIN guests
     ON bookings.guest_email = guests.email
 WHERE bookings.room = $1
   AND CURRENT_TIMESTAMP BETWEEN bookings.checkin AND bookings.checkout;
-`;
+`;
