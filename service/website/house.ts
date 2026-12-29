@@ -37,7 +37,6 @@ export type House = {
   address: string;
   company?: { name: string; gstin?: string }; // the registered business behind it
   website: string;
-  logo: string;
   site: Site;
   times: Times;
   types: RoomType[];

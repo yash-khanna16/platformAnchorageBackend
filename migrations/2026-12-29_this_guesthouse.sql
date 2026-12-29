@@ -7,7 +7,6 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "phone": "+91 8287340468",
   "address": "A-21 Shanti Kunj Extension, Church Road, Vasant Kunj, New Delhi 110070",
   "website": "https://platformanchorage.com",
-  "logo": "https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ",
   "times": { "checkIn": "12:00", "checkOut": "11:00", "nightEnds": "08:00" },
   "types": [
     { "id": "basic", "name": "Basic", "facts": "Double bed, balcony", "takes": 2, "photos": ["basic-1", "basic-2", "basic-3"] },

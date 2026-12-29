@@ -37,17 +37,17 @@ export const isRealEmail = (email: string | null | undefined): email is string =
 export const esc = (text: unknown) =>
   String(text ?? "").replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[sign] as string));
 
-export const p = (html: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:23px">${html}</p>`;
-export const link = (url: string, text: string) => `<a href="${esc(url)}" style="color:#B91C1C">${text}</a>`;
-export const button = (url: string, text: string, colour = "#DC2626") =>
+const p = (html: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:23px">${html}</p>`;
+const link = (url: string, text: string) => `<a href="${esc(url)}" style="color:#B91C1C">${text}</a>`;
+const button = (url: string, text: string, colour = "#DC2626") =>
   `<p style="margin:0 0 14px"><a href="${esc(url)}" style="display:block;background:${colour};color:#FFFFFF;font-size:16px;line-height:22px;font-weight:bold;text-align:center;text-decoration:none;padding:14px;border-radius:12px">${text}</a></p>`;
 
-export const page = (body: string, logo = { url: LOGO, name: "Anchorage" }) => `<!DOCTYPE html>
+const page = (body: string) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
 <body style="margin:0;padding:0;font-family:Arial,sans-serif;color:#1F2937;background:#FFFFFF">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="padding:20px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px"><tr><td>
-<img src="${esc(logo.url)}" alt="${esc(logo.name)}" width="64" style="display:block;margin:0 0 18px">
+<img src="${LOGO}" alt="Anchorage" width="64" style="display:block;margin:0 0 18px">
 ${body}
 </td></tr></table></td></tr></table></body></html>`;
 
