@@ -42,7 +42,7 @@ export async function readOffers(stay: Stay | null, db: Db = pool, lock = false)
 
   // One after another, because inside an order they share one connection.
   const free = (await db.query("SELECT * FROM coupon_free_item WHERE coupon_id = ANY($1::text[])", ids)).rows;
-  const groups = (await db.query("SELECT * FROM coupon_category_restriction WHERE coupon_id = ANY($1::text[]) AND is_allowed IS NOT FALSE", ids)).rows;
+  const groups = (await db.query("SELECT * FROM coupon_category_restriction WHERE coupon_id = ANY($1::text[]) AND is_allowed::text IS DISTINCT FROM 'false'", ids)).rows; // is_allowed is text in the live database
   const dishes = (await db.query("SELECT * FROM coupon_item_restriction WHERE coupon_id = ANY($1::text[])", ids)).rows;
   const guests = (await db.query("SELECT * FROM coupon_user_restriction WHERE coupon_id = ANY($1::text[])", ids)).rows;
 
