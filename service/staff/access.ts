@@ -1,6 +1,6 @@
 // Who may do what in the staff app.
 //
-// Somebody has full access, or some of the ticks below. Every address of the server that belongs
+// Somebody has some of the ticks below, or is an owner with full access. Every address of the server that belongs
 // to the staff app stands in one of the lists here, with the ticks that open it. An address in
 // no list is only for full access, so a new one stays closed until somebody adds it.
 import { NextFunction, Request, Response, Router } from "express";

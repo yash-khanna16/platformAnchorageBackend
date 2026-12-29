@@ -4,16 +4,14 @@
 // `reason`. 400 means that something typed is not right, with words for the screen.
 import { Request, Response } from "express";
 import { BadInput } from "../service/ordering/errors";
-import { refuse } from "../service/staff/access";
-import { choosePassword, isAging, MIN_PASSWORD, plainEmail, sendForgottenLink, signIn, tokenFor, typedPassword, whoseLink } from "../service/staff/login";
-import { addPerson, changePerson, checkAccess, checkEmail, checkName, NoLongerAllowed, readPeople, removePerson, sendNewLink } from "../service/staff/people";
+import { choosePassword, isAging, isEmail, MIN_PASSWORD, plainEmail, sendForgottenLink, signIn, tokenFor, typedPassword, whoseLink } from "../service/staff/login";
+import { addPerson, changePerson, checkAccess, checkEmail, checkName, readPeople, removePerson, sendNewLink } from "../service/staff/people";
 
 const answer = (work: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try {
     res.status(200).send(await work(req, res));
   } catch (error) {
     if (error instanceof BadInput) return res.status(400).send({ message: error.message });
-    if (error instanceof NoLongerAllowed) return refuse(res, "closed");
     console.error(`${req.method} ${req.baseUrl}${req.path} failed:`, error);
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
@@ -30,7 +28,8 @@ export const loginAdmin = answer(async (req, res) => {
 const linkOf = (req: Request) => (typeof req.body?.link === "string" ? req.body.link.slice(0, 100) : "");
 
 export const forgot = answer(async (req) => {
-  const email = checkEmail(req.body?.email);
+  const email = plainEmail(req.body?.email);
+  if (!isEmail(email)) throw new BadInput("This is not a full email address. If you sign in with it, ask your manager for a link.");
   sendForgottenLink(email).catch((error) => console.error("A link for a forgotten password could not be sent:", error));
   return { ok: true };
 });
@@ -61,7 +60,8 @@ export const add = answer((req, res) => addPerson(res.locals.staff, checkEmail(r
 export const edit = answer((req, res) => {
   const { name, access, was } = req.body ?? {};
   if (typeof was?.name !== "string" || !Array.isArray(was.access)) throw new BadInput("The person is missing.");
-  return changePerson(res.locals.staff, whom(req), { name: checkName(name), access: checkAccess(access) }, { name: was.name, access: was.access.map(String) });
+  const before = was.access.map(String);
+  return changePerson(res.locals.staff, whom(req), { name: checkName(name), access: checkAccess(access, before) }, { name: was.name, access: before });
 });
 export const newLink = answer((req, res) => sendNewLink(res.locals.staff, whom(req)));
 export const remove = answer((req, res) => removePerson(res.locals.staff, whom(req)));

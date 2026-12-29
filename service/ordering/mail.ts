@@ -123,16 +123,16 @@ export async function sendThankYouEmail(to: string, booking_id: string) {
 
 // For staff: a link to choose the password of their login. `kind` says how it came about.
 export async function sendPasswordLink(to: string, name: string, link: string, kind: "invitation" | "new" | "forgotten") {
-  const subject = kind === "invitation" ? "Your login for Anchorage Admin" : "Choose a new password for Anchorage Admin";
+  const { host } = new URL(link);
   const words = {
-    invitation: ["You can now use the staff app of Platform Anchorage. Choose a password to start.", "The link works once, within 7 days.", "Not expecting this? You can ignore this email."],
+    invitation: [`You can now use the staff app at ${host}. Choose a password to start.`, "The link works once, within 7 days.", "Not expecting this? You can ignore this email."],
     new: ["Your manager sent you this link. Choose a new password to sign in again.", "The link works once, within 7 days.", ""],
-    forgotten: ["Choose a new password for the staff app of Platform Anchorage.", "The link works once, within 1 hour.", "You didn't ask for this? You can ignore this email. Your old password still works."],
+    forgotten: [`Choose a new password for the staff app at ${host}.`, "The link works once, within 1 hour.", "You didn't ask for this? You can ignore this email. Your old password still works."],
   }[kind];
   await stayMail.sendMail({
     from: sender(process.env.NODE_MAIL_FROM_EMAIL),
     to,
-    subject,
+    subject: kind === "invitation" ? `Your login for ${host}` : `Choose a new password for ${host}`,
     html: page(
       p(name ? `Hello ${esc(name.split(" ")[0])},` : "Hello,") +
         p(words[0]) +

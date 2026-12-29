@@ -6,24 +6,19 @@ import { hangUp } from "../../socket";
 import { addToAuditLogs } from "../../models/queries";
 import { BadInput } from "../ordering/errors";
 import { sendPasswordLink } from "../ordering/mail";
-import { PAGES, TICKS } from "./access";
+import { isFull, PAGES, TICKS } from "./access";
 import { INVITATION, isEmail, makeLink, newSession, noPassword, plainEmail, Staff } from "./login";
 
 type Db = Pick<PoolClient, "query">;
 
 // A refusal that the screen explains, in place of an error.
-export type Refused = { ok: false; reason: "taken" | "changed" | "gone" | "yourself" };
+export type Refused = { ok: false; reason: "taken" | "changed" | "gone" | "yourself" | "owner" };
 const refused = (reason: Refused["reason"]): Refused => ({ ok: false, reason });
 
-// Thrown when somebody loses their full access while they make a change.
-export class NoLongerAllowed extends Error {}
-
-// One change at a time, and only by somebody who has full access at that very moment. So two
-// people who take it from each other can't both succeed, and somebody always keeps it.
-const change = <T>(me: Staff, work: (db: Db) => Promise<T>) =>
+// One change at a time.
+const change = <T>(work: (db: Db) => Promise<T>) =>
   withTransaction(async (db) => {
-    const { rows } = await db.query("SELECT email FROM admin WHERE 'full' = ANY (access) ORDER BY email FOR UPDATE");
-    if (!rows.some(({ email }) => email === me.email)) throw new NoLongerAllowed();
+    await db.query("SELECT 1 FROM admin WHERE 'full' = ANY (access) ORDER BY email FOR UPDATE");
     return work(db);
   });
 
@@ -37,10 +32,13 @@ export function checkName(value: unknown): string {
   return name;
 }
 
-// Full access, or at least one page. Always in the same order, so that two lists can be compared.
-export function checkAccess(value: unknown): string[] {
+// At least one page. Always in the same order, so that two lists can be compared.
+//
+// Full access is for the owners. It is set in the database and nowhere else, so nobody can hand
+// it on, and no owner can lose it here or be removed.
+export function checkAccess(value: unknown, was: string[] = []): string[] {
+  if (was.includes("full")) return was;
   if (!Array.isArray(value)) throw new BadInput("The access is missing.");
-  if (value.includes("full")) return ["full"];
   if (!PAGES.some((page) => value.includes(page))) throw new BadInput("Tick at least one page.");
   return TICKS.filter((tick) => value.includes(tick));
 }
@@ -61,6 +59,7 @@ export async function readPeople(me: Staff) {
 
 // The email is sent after the change is saved. If it can't go out, the link still works.
 async function invite(email: string, name: string, link: string, kind: "invitation" | "new") {
+  if (!isEmail(email)) return { ok: true as const, link, sent: false }; // some older logins are no real address
   let timer: NodeJS.Timeout | undefined;
   const tooLong = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error("the mail server did not answer")), 15_000)));
   try {
@@ -76,13 +75,13 @@ async function invite(email: string, name: string, link: string, kind: "invitati
 
 export async function addPerson(me: Staff, email: string, name: string, access: string[]) {
   const password = await noPassword();
-  const link = await change(me, async (db) => {
+  const link = await change(async (db) => {
     const taken = await db.query("SELECT 1 FROM admin WHERE lower(trim(email)) = $1", [email]);
     if (taken.rows.length > 0) return null;
     // The role is only for versions of the staff app and the server from before December 2026.
     await db.query(
-      "INSERT INTO admin (email, name, access, password, session, role, invited_at) VALUES ($1, $2, $3, $4, $5, $6, now())",
-      [email, name, access, password, newSession(), access.includes("full") ? "superadmin" : "admin"]
+      "INSERT INTO admin (email, name, access, password, session, role, invited_at) VALUES ($1, $2, $3, $4, $5, 'admin', now())",
+      [email, name, access, password, newSession()]
     );
     await log(db, me, "add", email, name);
     return makeLink(email, INVITATION, db);
@@ -93,9 +92,7 @@ export async function addPerson(me: Staff, email: string, name: string, access: 
 
 // `was` is what the screen showed before. If it is out of date, nobody's work gets lost.
 export async function changePerson(me: Staff, email: string, now: { name: string; access: string[] }, was: { name: string; access: string[] }) {
-  const itsMe = email === me.email;
-  if (itsMe && String(now.access) !== String(me.access)) return refused("yourself");
-  const done = await change(me, async (db) => {
+  const done = await change(async (db) => {
     const { rowCount } = await db.query(
       "UPDATE admin SET name = $2, access = $3 WHERE email = $1 AND coalesce(name, '') = $4 AND access = $5",
       [email, now.name, now.access, was.name, was.access]
@@ -107,7 +104,7 @@ export async function changePerson(me: Staff, email: string, now: { name: string
     const { rows } = await db.query("SELECT 1 FROM admin WHERE email = $1", [email]);
     return refused(rows.length > 0 ? "changed" : "gone");
   });
-  if (done.ok && !itsMe) hangUp(email); // the screen asks again at once, and finds out what is open now
+  if (done.ok && String(now.access) !== String(was.access)) hangUp(email); // the screen asks again at once, and finds out what is open now
   return done;
 }
 
@@ -115,7 +112,7 @@ export async function changePerson(me: Staff, email: string, now: { name: string
 export async function sendNewLink(me: Staff, email: string) {
   if (email === me.email) return refused("yourself");
   const password = await noPassword();
-  const person = await change(me, async (db) => {
+  const person = await change(async (db) => {
     const { rows } = await db.query("UPDATE admin SET password = $2, session = $3, invited_at = now() WHERE email = $1 RETURNING *", [email, password, newSession()]);
     if (!rows[0]) return null;
     await log(db, me, "newlink", email, rows[0].name);
@@ -128,12 +125,15 @@ export async function sendNewLink(me: Staff, email: string) {
 }
 
 export async function removePerson(me: Staff, email: string) {
-  if (email === me.email) return refused("yourself");
-  await change(me, async (db) => {
+  const done = await change(async (db) => {
+    const { rows } = await db.query("SELECT name, access FROM admin WHERE email = $1", [email]);
+    if (!rows[0]) return { ok: true as const };
+    if (isFull(rows[0])) return refused("owner");
     await db.query("DELETE FROM staff_links WHERE email = $1", [email]);
-    const { rows } = await db.query("DELETE FROM admin WHERE email = $1 RETURNING name", [email]);
-    if (rows[0]) await log(db, me, "remove", email, rows[0].name);
+    await db.query("DELETE FROM admin WHERE email = $1", [email]);
+    await log(db, me, "remove", email, rows[0].name);
+    return { ok: true as const };
   });
-  hangUp(email);
-  return { ok: true as const };
+  if (done.ok) hangUp(email);
+  return done;
 }

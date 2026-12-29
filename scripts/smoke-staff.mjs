@@ -16,10 +16,12 @@ const ask = async (path, token) => {
   return { status: res.status, why: res.headers.get("staff-access"), body: await res.json().catch(() => null) };
 };
 
+check("the address of the staff app is known, for links in emails", /^https:\/\/[^/]+$/.test(process.env.STAFF_APP_URL ?? ""), "STAFF_APP_URL is missing or has more than the address");
+
 const logins = await readLogins();
 const full = logins.filter(({ access }) => access.includes("full"));
 const locked = logins.filter(({ access }) => access.length === 0);
-check(`everybody with a login can open something (${logins.length} logins, ${full.length} with full access)`, full.length > 0 && locked.length === 0, `${locked.length} can't open anything`);
+check(`everybody with a login can open something (${logins.length} logins, ${full.length} of them owners with full access)`, full.length > 0 && locked.length === 0, `${locked.length} can't open anything`);
 
 for (const [who, token] of [["nobody", undefined], ["a guest", guestToken()], ["somebody without a login", tokenFor({ email: "release-check", role: "superadmin" })]]) {
   const res = await ask("/api/staff/me", token);

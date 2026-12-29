@@ -188,7 +188,7 @@ const FORGOTTEN = HOUR;
 export const MIN_PASSWORD = 10;
 
 const fingerprint = (link: string) => createHash("sha256").update(link).digest("hex");
-const linkTo = (link: string) => `https://platformanchorage.com/admin/password?link=${link}`;
+const linkTo = (link: string) => new URL(`/admin/password?link=${link}`, process.env.STAFF_APP_URL).href;
 
 export async function makeLink(email: string, lasts: number, db: Db = pool): Promise<string> {
   const link = randomBytes(24).toString("base64url");
