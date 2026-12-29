@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: OrderingSettings = {
   kitchen: { from: "12:00", to: "20:00" },
   buffets: [
     { name: "Breakfast", from: "07:00", to: "10:00", days: "every day" },
-    { name: "Lunch", from: "13:00", to: "15:00", days: "every day" },
+    { name: "Lunch", from: "13:00", to: "15:00", days: "weekends" }, // as the menu says about the buffet meal
     { name: "Dinner", from: "19:00", to: "22:00", days: "every day" },
   ],
 };
