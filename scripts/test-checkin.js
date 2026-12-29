@@ -9,6 +9,7 @@
 // Between "start" and "look" both check in on /checkin: "Own Phone" on a new phone, "Front Desk" on
 // one with five check-ins in 30 days. End within 35 minutes, or the email after check-in goes out.
 // "order" only before a test order of "Own Phone": the guest gets an address nobody is written to.
+// Both can also eat, once Manage Meals has a plate for them. The kitchen must not be told meanwhile.
 require("aws-sdk/lib/maintenance_mode_message").suppress = true;
 const AWS = require("aws-sdk");
 const https = require("https");
@@ -68,6 +69,19 @@ async function look() {
     }
   }
   if (!rows.length) console.log("There is no test at the moment.");
+  const { rows: meals } = await db.query(
+    `SELECT b.guest_name, p.meal, p.veg, p.nonveg, to_char(k.came_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS came
+     FROM bookings b JOIN meals m USING (booking_id)
+     CROSS JOIN LATERAL (VALUES ('breakfast', m.breakfast_veg, m.breakfast_nonveg), ('lunch', m.lunch_veg, m.lunch_nonveg),
+       ('dinner', m.dinner_veg, m.dinner_nonveg)) AS p (meal, veg, nonveg)
+     LEFT JOIN meal_marks k ON k.booking_id = b.booking_id AND k.day = m.date AND k.meal = p.meal
+     WHERE b.booking_id = ANY($1) AND p.veg + p.nonveg > 0
+     ORDER BY b.booking_id, m.date, p.meal`,
+    [IDS]
+  );
+  for (const { guest_name, meal, veg, nonveg, came } of meals) {
+    console.log(`${guest_name}: ${meal}, ${veg} veg, ${nonveg} non-veg, ${came ? `came at ${came}` : "has not come"}`);
+  }
   const { rows: orders } = await db.query("SELECT order_id, status FROM orders WHERE booking_id = ANY($1) ORDER BY order_id", [IDS]);
   for (const { order_id, status } of orders) console.log(`Order ${order_id}: ${status}`);
   const { rows: ratings } = await db.query("SELECT rating FROM feedback WHERE booking_id = ANY($1)", [IDS]);
@@ -83,6 +97,8 @@ async function order() {
 async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
+  for (const table of ["meals", "meal_marks", "meal_requests"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
+  await db.query("UPDATE meal_told SET plates = plates - $1::text[] WHERE plates ?| $1", [IDS]);
   const { rows } = await db.query("DELETE FROM orders WHERE booking_id = ANY($1) RETURNING order_id::text AS id", [IDS]);
   const orders = rows.map(({ id }) => id);
   await db.query("DELETE FROM order_details WHERE order_id::text = ANY($1)", [orders]);
