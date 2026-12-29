@@ -8,7 +8,7 @@ import { guestName } from "../../models/guestDetailsSql";
 
 dotenv.config();
 
-const APP = "https://orders.platformanchorage.com";
+export const APP = "https://orders.platformanchorage.com";
 const VIDEO = "https://youtu.be/Dx91cUGQwCo";
 const LOGO = "https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ";
 const DESK = "+91 8287340468";

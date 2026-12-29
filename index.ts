@@ -7,6 +7,7 @@ import { loginAdmin } from "./controllers/staffcontroller";
 import { restoreWelcomeEmails } from "./service/guestservice";
 import { gate, guestRules, orderRules, reportRules, tripRules } from "./service/staff/access";
 import { signedIn } from "./service/staff/login";
+import { caretakerOnly } from "./service/staff/caretakers";
 import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
@@ -68,6 +69,7 @@ app.use("/api/admin/cos", signedIn, gate(orderRules), cosAdminRoutes);
 app.use("/api/admin", signedIn, gate(guestRules), guestRoutes);
 app.use("/api/analytics", signedIn, gate(reportRules), analyticsroutes);
 app.use("/api/movement", signedIn, gate(tripRules), movementroutes);
+app.use("/api/meals", caretakerOnly);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
 

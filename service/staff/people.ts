@@ -13,7 +13,7 @@ type Db = Pick<PoolClient, "query">;
 
 // A refusal that the screen explains, in place of an error.
 export type Refused = { ok: false; reason: "taken" | "changed" | "gone" | "yourself" | "owner" };
-const refused = (reason: Refused["reason"]): Refused => ({ ok: false, reason });
+export const refused = (reason: Refused["reason"]): Refused => ({ ok: false, reason });
 
 // One change at a time.
 const change = <T>(work: (db: Db) => Promise<T>) =>
@@ -23,7 +23,7 @@ const change = <T>(work: (db: Db) => Promise<T>) =>
   });
 
 // The audit log keeps every change, with the name of the person where it has the names of guests.
-const log = (db: Db, me: Staff, what: string, email: string, name: string | null) =>
+export const log = (db: Db, me: Staff, what: string, email: string, name: string | null) =>
   db.query(addToAuditLogs, [randomUUID(), new Date(), me.email, `/api/staff/${what}`, name ? `${name} (${email})` : email, ""]);
 
 export function checkName(value: unknown): string {

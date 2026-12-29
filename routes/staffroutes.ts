@@ -8,6 +8,7 @@ const router = Router();
 router.post("/forgot", controller.forgot);
 router.post("/link", controller.readLink);
 router.post("/password", controller.savePassword);
+router.post("/meallink", controller.readMealLink);
 
 router.use(signedIn);
 router.get("/me", controller.me);
@@ -19,5 +20,10 @@ router.post("/add", controller.add);
 router.post("/change", controller.edit);
 router.post("/newlink", controller.newLink);
 router.post("/remove", controller.remove);
+router.get("/caretakers", controller.caretakers);
+router.post("/caretakers/add", controller.addCaretaker);
+router.post("/caretakers/change", controller.renameCaretaker);
+router.post("/caretakers/newlink", controller.renewMealLink);
+router.post("/caretakers/remove", controller.removeCaretaker);
 
 export default router;

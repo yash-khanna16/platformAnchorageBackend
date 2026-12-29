@@ -4,6 +4,7 @@
 // `reason`. 400 means that something typed is not right, with words for the screen.
 import { Request, Response } from "express";
 import { BadInput } from "../service/ordering/errors";
+import * as care from "../service/staff/caretakers";
 import { choosePassword, isAging, isEmail, MIN_PASSWORD, plainEmail, sendForgottenLink, signIn, tokenFor, typedPassword, whoseLink } from "../service/staff/login";
 import { addPerson, changePerson, checkAccess, checkEmail, checkName, readPeople, removePerson, sendNewLink } from "../service/staff/people";
 
@@ -41,6 +42,9 @@ export const savePassword = answer(async (req) => {
   return choosePassword(linkOf(req), password);
 });
 
+// The guest app asks before a phone takes over a caretaker's link.
+export const readMealLink = answer(async (req) => ({ ok: !!(await care.whoseMealLink(linkOf(req))) }));
+
 // What the person may do, and a new token when theirs is more than a day old.
 export const me = answer(async (req, res) => {
   const { staff } = res.locals;
@@ -65,3 +69,14 @@ export const edit = answer((req, res) => {
 });
 export const newLink = answer((req, res) => sendNewLink(res.locals.staff, whom(req)));
 export const remove = answer((req, res) => removePerson(res.locals.staff, whom(req)));
+
+const which = (req: Request) => {
+  if (typeof req.body?.id !== "string" || !req.body.id) throw new BadInput("The caretaker is missing.");
+  return req.body.id as string;
+};
+
+export const caretakers = answer(() => care.readCaretakers());
+export const addCaretaker = answer((req, res) => care.addCaretaker(res.locals.staff, checkName(req.body?.name)));
+export const renameCaretaker = answer((req, res) => care.renameCaretaker(res.locals.staff, which(req), checkName(req.body?.name)));
+export const renewMealLink = answer((req, res) => care.renewMealLink(res.locals.staff, which(req)));
+export const removeCaretaker = answer((req, res) => care.removeCaretaker(res.locals.staff, which(req)));
