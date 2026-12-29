@@ -11,15 +11,16 @@ const { Client } = require("pg");
 
 const { JWT_SECRET_KEY: secret, DB_USER: user, DB_PASSWORD: password, DB_HOST: host, DB_PORT: port, DB_DATABASE: database } = process.env;
 
-export async function readLogins() {
+export async function withDatabase(work) {
   const db = new Client({ user, password, host, port: Number(port), database, ssl: { rejectUnauthorized: false } });
   await db.connect();
   try {
-    return (await db.query("SELECT email, role, session, access FROM admin")).rows;
+    return await work(db);
   } finally {
     await db.end();
   }
 }
+export const readLogins = () => withDatabase(async (db) => (await db.query("SELECT email, role, session, access FROM admin")).rows);
 
 export const tokenFor = ({ email, role, session }) =>
   jwt.sign({ email, role, check: true, ...(session ? { session } : {}) }, secret, { expiresIn: "2m" });

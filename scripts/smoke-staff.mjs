@@ -27,9 +27,9 @@ for (const [who, token] of [["nobody", undefined], ["a guest", guestToken()], ["
   const res = await ask("/api/staff/me", token);
   check(`${who} is refused`, res.status === 401 && res.why === "signed-out", `got ${res.status}`);
 }
-if (full[0]) {
-  const people = await ask("/api/staff/people", tokenFor(full[0]));
-  check("full access sees the staff", people.status === 200 && people.body?.length === logins.length, `got ${people.status}`);
+for (const [n, owner] of full.entries()) {
+  const people = await ask("/api/staff/people", tokenFor(owner));
+  check(`owner ${n + 1} of ${full.length} is let in and sees the staff`, people.status === 200 && people.body?.length === logins.length, `got ${people.status}`);
 }
 
 const other = logins.find(({ access }) => access.includes("bookings"));

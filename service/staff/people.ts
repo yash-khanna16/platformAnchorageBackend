@@ -108,19 +108,24 @@ export async function changePerson(me: Staff, email: string, now: { name: string
   return done;
 }
 
-// The old password stops working, and whoever is signed in with it is signed out.
+// The old password stops working, and whoever is signed in with it is signed out. With an owner
+// both stay good until the link is used, so that nobody can lock an owner out.
 export async function sendNewLink(me: Staff, email: string) {
   if (email === me.email) return refused("yourself");
   const password = await noPassword();
   const person = await change(async (db) => {
     await db.query("DELETE FROM staff_links WHERE email = $1", [email]);
-    const { rows } = await db.query("UPDATE admin SET password = $2, session = $3, invited_at = now() WHERE email = $1 RETURNING *", [email, password, newSession()]);
+    await db.query(
+      "UPDATE admin SET password = $2, session = $3, invited_at = now() WHERE email = $1 AND NOT 'full' = ANY (access)",
+      [email, password, newSession()]
+    );
+    const { rows } = await db.query("SELECT * FROM admin WHERE email = $1", [email]);
     if (!rows[0]) return null;
     await log(db, me, "newlink", email, rows[0].name);
     return { ...(rows[0] as Staff), link: await makeLink(email, INVITATION, db) };
   });
   if (!person) return refused("gone");
-  hangUp(email);
+  if (!isFull(person)) hangUp(email);
   return invite(email.trim(), person.name ?? "", person.link, person.last_seen ? "new" : "invitation");
 }
 
