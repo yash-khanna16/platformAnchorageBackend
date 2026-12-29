@@ -18,16 +18,17 @@ def ends(v, n=3): return "middle %s, highest %s" % (middle(v), ", ".join("%.1f (
 def lowest(v): return "%.1f (%s)" % (v[0][1], ist(v[0][0])) if v else "-"
 
 e = aws("ec2")
+def doors(g): return [(p.get("FromPort", "all"), p.get("ToPort", ""), [c["CidrIp"] for c in p["IpRanges"]] + [c["GroupId"] for c in p["UserIdGroupPairs"]] + [c["PrefixListId"] for c in p.get("PrefixListIds", [])]) for p in e.describe_security_groups(GroupIds=[g])["SecurityGroups"][0]["IpPermissions"]]
 for m in [x for y in e.describe_instances()["Reservations"] for x in y["Instances"] if x["State"]["Name"] == "running"]:
     i = m["InstanceId"]; az = m["Placement"]["AvailabilityZone"]
-    print("SERVER", i, m["InstanceType"], az, m["Architecture"], "on since", ist(m["LaunchTime"]), "address", m.get("PublicIpAddress"), m["PrivateIpAddress"])
+    print("SERVER", i, m["InstanceType"], az, m["Architecture"], "on since", ist(m["LaunchTime"]), "key", m.get("KeyName"), "address", m.get("PublicIpAddress"), m["PrivateIpAddress"])
     print("root disk", m["RootDeviceName"], "| role", m.get("IamInstanceProfile", {}).get("Arn", "none").split("/")[-1], "| settings", {k: v for k, v in m.get("MetadataOptions", {}).items() if k in ("HttpTokens", "HttpPutResponseHopLimit")}, "| fast disk", m.get("EbsOptimized"), "| net", m.get("EnaSupport"))
     show("credit mode", lambda: e.describe_instance_credit_specifications(InstanceIds=[i])["InstanceCreditSpecifications"][0]["CpuCredits"])
     show("protection", lambda: {a: e.describe_instance_attribute(InstanceId=i, Attribute=a)[a[0].upper() + a[1:]]["Value"] for a in ("disableApiTermination", "disableApiStop", "instanceInitiatedShutdownBehavior")})
     for n in m["NetworkInterfaces"]:
         print("network card", n["NetworkInterfaceId"], "subnet", n["SubnetId"], "addresses", [(p["PrivateIpAddress"], p["Primary"], p.get("Association", {}).get("PublicIp"), p.get("Association", {}).get("IpOwnerId")) for p in n["PrivateIpAddresses"]])
     for g in m["SecurityGroups"]:
-        show("doors " + g["GroupId"], lambda: [(p.get("FromPort", "all"), p.get("ToPort", ""), [c["CidrIp"] for c in p["IpRanges"]] + [c["GroupId"] for c in p["UserIdGroupPairs"]] + [c["PrefixListId"] for c in p.get("PrefixListIds", [])]) for p in e.describe_security_groups(GroupIds=[g["GroupId"]])["SecurityGroups"][0]["IpPermissions"]])
+        show("doors " + g["GroupId"], lambda: doors(g["GroupId"]))
     for v in e.describe_volumes(Filters=[{"Name": "attachment.instance-id", "Values": [i]}])["Volumes"]:
         print("disk", v["VolumeId"], v["Size"], "GB", v["VolumeType"], v.get("Iops"), "encrypted" if v["Encrypted"] else "not encrypted", v["Attachments"][0]["Device"])
         for x in ("VolumeWriteBytes", "VolumeReadBytes"): show("  " + x + " MB in 5 min, 14 days", lambda: ends([(t, b / 1e6) for t, b in numbers("AWS/EBS", "VolumeId", v["VolumeId"], x, "Sum", 14, 300)]))
@@ -42,9 +43,12 @@ for m in [x for y in e.describe_instances()["Reservations"] for x in y["Instance
 for b in aws("rds").describe_db_instances()["DBInstances"]:
     n = b["DBInstanceIdentifier"]
     print("DATABASE", n, b["DBInstanceClass"], b["AllocatedStorage"], "GB", b["StorageType"], b["EngineVersion"], b["AvailabilityZone"], "two places" if b["MultiAZ"] else "one place", "public" if b.get("PubliclyAccessible") else "private")
+    for g in b.get("VpcSecurityGroups", []): show("  doors " + g["VpcSecurityGroupId"], lambda: doors(g["VpcSecurityGroupId"]))
     show("  processor % average of each hour", lambda: ends(numbers("AWS/RDS", "DBInstanceIdentifier", n, "CPUUtilization", "Average", 7, 3600)))
     show("  lowest free memory MB", lambda: lowest([(t, x / 1e6) for t, x in numbers("AWS/RDS", "DBInstanceIdentifier", n, "FreeableMemory", "Minimum", 7, 3600)]))
     show("  connections", lambda: ends(numbers("AWS/RDS", "DBInstanceIdentifier", n, "DatabaseConnections", "Maximum", 7, 3600)))
+show("addresses kept in Mumbai", lambda: [(a["PublicIp"], a.get("InstanceId", "free")) for a in e.describe_addresses()["Addresses"]])
+show("own machine images", lambda: [(x["ImageId"], x["CreationDate"][:10]) for x in e.describe_images(Owners=["self"])["Images"]])
 for r in (R, "us-east-1"):
     show("image stores " + r, lambda: [(x["repositoryName"], len(aws("ecr", r).list_images(repositoryName=x["repositoryName"])["imageIds"])) for x in aws("ecr", r).describe_repositories()["repositories"]])
     show("one-year prices bought " + r, lambda: [(x["InstanceType"], x["State"], ist(x["End"])) for x in aws("ec2", r).describe_reserved_instances()["ReservedInstances"]])

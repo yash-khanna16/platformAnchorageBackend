@@ -22,6 +22,9 @@ echo "failed: $(systemctl --failed --no-legend | awk '{print $1, $2}' | tr '\n' 
 echo "disk table: $(sudo findmnt --verify 2>&1 | tail -1)"; echo "timed jobs: $(sudo sh -c 'cat /var/spool/cron/* 2>/dev/null' | grep -vcE '^#|^$') own ($(sudo sh -c 'cat /var/spool/cron/* 2>/dev/null' | grep -oE 'certbot|logrotate|docker|[a-zA-Z0-9_-]+\.(sh|js|py)' | sort -u | tr '\n' ' ')), $(ls /etc/cron.d 2>/dev/null | tr '\n' ' ')"
 part network; ip -4 -br addr | grep -v docker | grep -v '^br-'; echo "helpers: $(rpm -qa 2>/dev/null | grep -E 'net-utils|dhcp|networkd' | tr '\n' ' ')"
 echo "doors open: $(sudo ss -ltnH | awk '{print $4}' | sort -u | tr '\n' ' ')"; echo "docker: $(sudo cat /etc/docker/daemon.json 2>/dev/null | tr -d '\n')"
+part how the apps find each other, and names of settings that hold this server\'s address
+A=$(meta public-ipv4 | tr -d ' ')
+for c in $($D ps --format '{{.Names}}'); do e=$($D inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c"); echo "$c: $(grep -E '^(NEXT_PUBLIC_)?BACKEND_URL=' <<< "$e" | sed 's#//[^/@]*@#//#' | tr '\n' ' ') own address in: $([ -n "$A" ] && grep -F "$A" <<< "$e" | cut -d= -f1 | tr '\n' ' ')"; done
 part web server; sudo nginx -T 2>/dev/null | grep -E '^\s*(server_name|proxy_pass|listen|ssl_certificate |access_log|limit_req|proxy_read_timeout|keepalive)' | tr -s ' ' | sort | uniq -c
 for f in $(sudo nginx -T 2>/dev/null | grep -oE 'ssl_certificate [^;]+' | awk '{print $2}' | sort -u); do echo "$f $(sudo openssl x509 -in "$f" -noout -enddate) $(sudo openssl x509 -in "$f" -noout -text | grep -oE 'DNS:[^,]+' | tr '\n' ' ')"; done
 part names; N=$(dig +short NS $SITE | head -1); echo "managed at: $(dig +short NS $SITE | tr '\n' ' ')"
