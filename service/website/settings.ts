@@ -118,7 +118,7 @@ export async function readForStaff(now = Date.now()): Promise<ForStaff> {
     other: settings.other.filter(ahead),
     closed: settings.closed.filter(ahead),
     types: Object.fromEntries(types.map(({ id }) => [id, sells(settingsOf(settings, id))])),
-    saved: kept[0]?.saved ?? null,
+    saved: Object.keys(settings.types).length > 0 ? kept[0].saved : null, // with the switch alone nothing is saved yet
     roomTypes: types.map(({ id, name }) => ({ id, name })),
     allRooms,
     links: { website, guests: mostGuests(types, limits), nights: limits.nights, daysAhead: limits.daysAhead },
@@ -136,7 +136,7 @@ export async function saveSettings(value: any): Promise<ForStaff> {
   const { rowCount } = await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object('open', settings.value->'open'), modified_at = now()
-     WHERE settings.modified_at::text = $3`,
+     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}')`,
     [KEY, JSON.stringify({ open: false, ...settings }), value.saved ?? ""]
   );
   if (rowCount === 0) throw new BadInput("Somebody else changed this meanwhile. Please reload the page.");
