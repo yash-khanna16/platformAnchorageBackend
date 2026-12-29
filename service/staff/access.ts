@@ -1,7 +1,8 @@
 // Who may do what in the staff app.
 //
 // Somebody has some of the ticks below, or is an owner with full access. One owner is the main one:
-// only they can change or remove the other owners, and nobody can change or remove them.
+// only they can change or remove the other owners, and nobody can change or remove them. Or somebody
+// has "view": they see everything an owner sees, and can't change anything.
 //
 // Every address of the server that belongs to the staff app stands in one of the lists here, with
 // the ticks that open it. An address in no list is only for full access, so a new one stays closed
@@ -15,13 +16,18 @@ export type Tick = (typeof TICKS)[number];
 
 export const isFull = (staff: { access: string[] }) => staff.access.includes("full");
 export const isMain = (staff: { access: string[] }) => staff.access.includes("main");
-export const may = (staff: { access: string[] }, tick: Tick) => isFull(staff) || staff.access.includes(tick);
+export const isViewer = (staff: { access: string[] }) => staff.access.includes("view");
+export const may = (staff: { access: string[] }, tick: Tick) => isFull(staff) || isViewer(staff) || staff.access.includes(tick);
 
-// One of the ticks in `open` is enough. `also` is needed on top.
-type Rule = { open: Tick[]; also?: Tick; logged: boolean };
-const quiet = (...open: Tick[]): Rule => ({ open, logged: false });
-const logged = (...open: Tick[]): Rule => ({ open, logged: true }); // the audit log keeps who did it
-const deleting = (page: Tick): Rule => ({ open: [page], also: "delete", logged: false }); // writes its own line in the audit log, see askOwnPassword
+// One of the ticks in `open` is enough. `also` is needed on top. `shows`: it changes nothing, so it
+// is open for a viewer too. Whatever changes something must never have it, also not by accident:
+// some of the older addresses change things although they are asked with GET.
+type Rule = { open: Tick[]; also?: Tick; logged: boolean; shows: boolean };
+const quiet = (...open: Tick[]): Rule => ({ open, logged: false, shows: true });
+const watched = (...open: Tick[]): Rule => ({ open, logged: true, shows: true }); // the audit log keeps who looked
+const logged = (...open: Tick[]): Rule => ({ open, logged: true, shows: false }); // the audit log keeps who did it
+const byName = (...open: Tick[]): Rule => ({ open, logged: false, shows: false }); // writes its own line in the audit log, with a name
+const deleting = (page: Tick): Rule => ({ ...byName(page), also: "delete" }); // see askOwnPassword
 
 export const guestRules: Record<string, Rule> = {
   "/searchAllGuest": quiet("bookings", "transport", "menu"), // without bookings: fewer details, see guestDetailsFor
@@ -32,17 +38,17 @@ export const guestRules: Record<string, Rule> = {
   "/deleteBooking": deleting("bookings"),
   "/getAvailableRooms": quiet("bookings"),
   "/instantAvailableRooms": quiet("bookings"),
-  "/getMigrationRooms": logged("bookings"),
+  "/getMigrationRooms": watched("bookings"),
   "/addRoom": logged("bookings"),
   "/deleteRoom": logged("bookings"),
   "/fetchMealsByBookingId": quiet("bookings"),
   "/fetchOccupancyByBooking": quiet("bookings"),
   "/fetchBookingLogs": quiet("bookings"),
-  "/getSignedDocumentUrl": logged("bookings"),
+  "/getSignedDocumentUrl": watched("bookings"),
   "/fetchMealsByDate": quiet("meals"),
   "/updateMeals": logged("meals"),
-  "/getAllRooms": logged("orders"),
-  "/fetchAllFeedback": logged("reports"),
+  "/getAllRooms": watched("orders"),
+  "/fetchAllFeedback": watched("reports"),
   "/countLowRatings": quiet("reports"),
   "/followUpLowRating": logged("reports"),
   "/fetchAuditLog": quiet("reports"),
@@ -99,20 +105,20 @@ export const tripRules: Record<string, Rule> = {
   "/fetchEachPassenger": quiet("bookings"),
 };
 
-export const reportRules: Record<string, Rule> = { "*": logged("reports") };
+export const reportRules: Record<string, Rule> = { "*": watched("reports") }; // the charts, all of them only show
 
-// Manage Staff. Its changes write their own lines, with the name of the person.
+// Manage Staff.
 export const staffRules: Record<string, Rule> = {
   "/people": quiet(),
-  "/add": quiet(),
-  "/change": quiet(),
-  "/newlink": quiet(),
-  "/remove": quiet(),
+  "/add": byName(),
+  "/change": byName(),
+  "/newlink": byName(),
+  "/remove": byName(),
   "/caretakers": quiet(),
-  "/caretakers/add": quiet(),
-  "/caretakers/change": quiet(),
-  "/caretakers/newlink": quiet(),
-  "/caretakers/remove": quiet(),
+  "/caretakers/add": byName(),
+  "/caretakers/change": byName(),
+  "/caretakers/newlink": byName(),
+  "/caretakers/remove": byName(),
 };
 
 // The staff app goes by the header. The status alone says too little: 401 also stands for
@@ -120,6 +126,7 @@ export const staffRules: Record<string, Rule> = {
 const REFUSALS = {
   "signed-out": { status: 401, message: "Please sign in again." },
   closed: { status: 403, message: "You don't have access to this." },
+  "view-only": { status: 403, message: "View only. Nothing was changed." },
 };
 export function refuse(res: Response, why: keyof typeof REFUSALS) {
   const { status, message } = REFUSALS[why];
@@ -129,10 +136,14 @@ export function refuse(res: Response, why: keyof typeof REFUSALS) {
 // Goes in front of the routes that a list describes, after signedIn. Express compares the
 // address here just as it does for the route itself, so no way of writing it gets around this.
 export function gate(rules: Record<string, Rule>) {
-  const check = ({ open, also, logged }: Rule) => async (req: Request, res: Response, next: NextFunction) => {
+  const check = ({ open, also, logged, shows }: Rule) => async (req: Request, res: Response, next: NextFunction) => {
     const { staff } = res.locals;
-    const isOpen = open.some((tick) => may(staff, tick)) && (!also || may(staff, also));
-    if (!isOpen && !isFull(staff)) return refuse(res, "closed");
+    if (isViewer(staff)) {
+      if (!shows) return refuse(res, "view-only");
+    } else if (!isFull(staff)) {
+      const isOpen = open.some((tick) => may(staff, tick)) && (!also || may(staff, also));
+      if (!isOpen) return refuse(res, "closed");
+    }
     try {
       if (logged) await addAuditLogs({ user: staff.email, endpoint: req.originalUrl });
     } catch {
