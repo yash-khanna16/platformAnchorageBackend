@@ -360,10 +360,15 @@ function deleteS3Object(bucket: string, key: string): Promise<void> {
 }
 
 // At the same time as the documents above: the photos that no booking knows about.
-cron.schedule("0 12 * * *", () => {
-  deleteOldPhotos((name) => deleteS3Object(BUCKET_NAME as string, name)).catch((error) =>
-    console.error("Error deleting old check-in photos:", error)
-  );
+cron.schedule("0 12 * * *", async () => {
+  const job = "Deleting old photos from check-in";
+  try {
+    const failed = await deleteOldPhotos((name) => deleteS3Object(BUCKET_NAME as string, name));
+    if (failed > 0) reportFailure(job, `${failed} could not be deleted, the server log says why. The next run tries again.`);
+  } catch (error) {
+    console.error(`${job}:`, error);
+    reportFailure(job, error);
+  }
 });
 
 // Schedule the job to run at 12:00 AM every day

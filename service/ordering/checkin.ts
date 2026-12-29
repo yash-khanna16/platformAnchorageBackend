@@ -102,7 +102,8 @@ export async function checkIn(room: string, { person, front, back, email, signIn
 
 // Guests are told that their photos are deleted 15 days after the stay. That includes photos they
 // replaced and check-ins they never finished. If staff deleted the booking, the photo's own day counts.
-export async function deleteOldPhotos(remove: (name: string) => Promise<void>) {
+// Gives back how many could not be deleted.
+export async function deleteOldPhotos(remove: (name: string) => Promise<void>): Promise<number> {
   const { rows } = await pool.query(
     `SELECT p.name
      FROM checkin_photos p LEFT JOIN (
@@ -111,12 +112,15 @@ export async function deleteOldPhotos(remove: (name: string) => Promise<void>) {
      ) s USING (booking_id)
      WHERE coalesce(s.checkout, p.uploaded_at) < now() - interval '15 days'`
   );
+  let failed = 0;
   for (const { name } of rows) {
     try {
       await remove(name);
       await pool.query("DELETE FROM checkin_photos WHERE name = $1", [name]);
     } catch (error) {
+      failed++;
       console.error("A photo from check-in could not be deleted, the next run tries again:", error);
     }
   }
+  return failed;
 }
