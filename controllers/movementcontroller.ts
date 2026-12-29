@@ -94,10 +94,12 @@ export const addCar=async(req: Request, res: Response) => {
         res.status(500).send({message: "Something went wrong, Please try again!"})  
     }
 }
+const seenTrips = (req: Request) => req.headers.trips === undefined ? undefined : Number(req.headers.trips);
+
 export const deleteCar=async(req: Request, res: Response) => {
     const number = req.headers.number as string;
     try {        
-        deleteCarService(number).then(result=>{
+        deleteCarService(number, seenTrips(req)).then(result=>{
             res.status(200).send(result);
         }).catch(error=>{
             res.status(500).send({message: "Internal Server Error"});
@@ -123,7 +125,7 @@ export const deleteDriver=async(req: Request, res: Response) => {
     const name = req.headers.name as string;
     
     try {        
-        deleteDriverService(name).then(result=>{
+        deleteDriverService(name, seenTrips(req)).then(result=>{
             res.status(200).send(result);
         }).catch(error=>{
             res.status(500).send({message: "Internal Server Error"});

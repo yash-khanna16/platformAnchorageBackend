@@ -99,44 +99,63 @@ SELECT *
         )
     );
 `;
-export const addCarQuery = `INSERT INTO cars (name,number) values ($1,$2)`;
+// The same name or number counts as existing, whatever its capitals. Then nothing is saved.
+export const addCarQuery = `
+INSERT INTO cars (name, number)
+SELECT $1::varchar, $2::varchar
+WHERE NOT EXISTS (SELECT 1 FROM cars WHERE LOWER(TRIM(number)) = LOWER($2::varchar))
+ON CONFLICT DO NOTHING
+`;
 
 export const deleteCarQuery = "DELETE FROM cars where number = $1";
 
-export const addDriverQuery = "INSERT INTO drivers (name,phone) values ($1,$2)";
+export const addDriverQuery = `
+INSERT INTO drivers (name, phone)
+SELECT $1::varchar, $2::varchar
+WHERE NOT EXISTS (SELECT 1 FROM drivers WHERE LOWER(TRIM(name)) = LOWER($1::varchar))
+ON CONFLICT DO NOTHING
+`;
 
 export const deleteDriverQuery = "DELETE FROM drivers WHERE name = $1";
 
-export const fetchAllCarsQuery = `
-SELECT 
-    c.number AS number,c.name AS name,
-    CASE 
-        WHEN m.movement_id IS NULL THEN 1
-        ELSE 0
-    END AS status
+// Trips that are not over yet. A trip without passengers is not shown anywhere in the portal,
+// so it still blocks the car and driver but is not counted as a trip.
+const openTrips = (match: string) => `
+SELECT
+    BOOL_OR(m.pickup_time <= CURRENT_TIMESTAMP) AS running,
+    COUNT(p.movement_id)::int AS trips,
+    MIN(m.pickup_time) FILTER (WHERE p.movement_id IS NOT NULL) AS next_trip
 FROM
-    cars c
-LEFT JOIN 
-    movement m 
-ON 
-    c.number = m.car_number
-    AND (CURRENT_TIMESTAMP BETWEEN m.pickup_time AND m.return_time);
+    movement m
+LEFT JOIN
+    (SELECT DISTINCT movement_id FROM passengers) p ON p.movement_id = m.movement_id
+WHERE
+    ${match} AND m.return_time >= CURRENT_TIMESTAMP
 `;
 
-export const fetchAllDriversQuery = `SELECT 
-    d.name AS name, d.phone as phone,
-    CASE 
-        WHEN m.movement_id IS NULL THEN 1
-        ELSE 0
-    END AS status
-FROM 
+export const fetchCarTripsQuery = openTrips("m.car_number = $1");
+
+export const fetchDriverTripsQuery = openTrips("m.driver = $1");
+
+export const fetchAllCarsQuery = `
+SELECT
+    c.number AS number, c.name AS name,
+    CASE WHEN t.running THEN 0 ELSE 1 END AS status,
+    t.trips, t.next_trip
+FROM
+    cars c
+CROSS JOIN LATERAL (${openTrips("m.car_number = c.number")}) t
+`;
+
+export const fetchAllDriversQuery = `
+SELECT
+    d.name AS name, d.phone AS phone,
+    CASE WHEN t.running THEN 0 ELSE 1 END AS status,
+    t.trips, t.next_trip
+FROM
     drivers d
-LEFT JOIN 
-    movement m 
-ON 
-    d.name = m.driver
-    AND (CURRENT_TIMESTAMP BETWEEN m.pickup_time AND m.return_time);
-;`;
+CROSS JOIN LATERAL (${openTrips("m.driver = d.name")}) t
+`;
 
 export const fetchMovementByBookingIdQuery = `
   SELECT 

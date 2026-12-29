@@ -1,5 +1,5 @@
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
-import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
+import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
 import { convertUTCToIST } from "./guestservice";
 
 export async function fetchMovementService() {
@@ -172,7 +172,7 @@ export async function fetchAvailableDriversService(pickup_time: string, return_t
 export async function addCarService(name: string, number: string) {
   return new Promise((resolve, reject) => {
 
-    addCarModel(name, number) .then((results) => {
+    addCarModel(name.trim(), number.trim()) .then((results) => {
       resolve(results)
     }).catch((error)=>{
       console.log("error adding car", error)
@@ -180,21 +180,26 @@ export async function addCarService(name: string, number: string) {
     })
   })
 }
-export async function deleteCarService(number: string) {
-  return new Promise((resolve, reject) => {
-
-    deleteCarModel(number) .then((results) => {
-      resolve(results)
-    }).catch((error)=>{
-      console.log("error deleting car", error)
-      reject("Error deleting car!")
-    })
-  })
+// seenTrips is the number of open trips the staff member was warned about. If there are more
+// by now, nothing is deleted and the page warns again. Older pages don't send it.
+export async function deleteCarService(number: string, seenTrips?: number) {
+  try {
+    if (seenTrips !== undefined) {
+      const { trips, next_trip } = await fetchCarTripsModel(number);
+      if (trips > seenTrips) {
+        return { message: "This car still has a trip.", trips, next_trip };
+      }
+    }
+    return await deleteCarModel(number);
+  } catch (error) {
+    console.log("error deleting car", error);
+    throw "Error deleting car!";
+  }
 }
 export async function addDriverService(name: string, number: string) {
   return new Promise((resolve, reject) => {
 
-    addDriverModel(name, number) .then((results) => {
+    addDriverModel(name.trim(), number?.trim()) .then((results) => {
       resolve(results)
     }).catch((error)=>{
       console.log("error adding Driver", error)
@@ -202,16 +207,19 @@ export async function addDriverService(name: string, number: string) {
     })
   })
 }
-export async function deleteDriverService(name: string) {
-  return new Promise((resolve, reject) => {
-
-    deleteDriverModel(name) .then((results) => {
-      resolve(results)
-    }).catch((error)=>{
-      console.log("error deleting car", error)
-      reject("Error deleting car!")
-    })
-  })
+export async function deleteDriverService(name: string, seenTrips?: number) {
+  try {
+    if (seenTrips !== undefined) {
+      const { trips, next_trip } = await fetchDriverTripsModel(name);
+      if (trips > seenTrips) {
+        return { message: "This driver still has a trip.", trips, next_trip };
+      }
+    }
+    return await deleteDriverModel(name);
+  } catch (error) {
+    console.log("error deleting driver", error);
+    throw "Error deleting driver!";
+  }
 }
 export async function deletePassengerFromMovementService(movement_id: string, passenger_id: string) {
   return new Promise((resolve, reject) => {
