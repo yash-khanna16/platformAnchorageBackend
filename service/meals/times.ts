@@ -49,5 +49,11 @@ export function servingAt(buffets: Buffet[], at: number): Serving | null {
   );
 }
 
+// Only while the food is on the table.
+export const mealOn = (buffets: Buffet[], at = Date.now()): Meal | null => {
+  const serving = servingAt(buffets, at);
+  return serving && at >= serving.from && at < serving.to ? serving.meal : null;
+};
+
 export const nextServing = (buffets: Buffet[], at: number): Serving | null =>
   servings(buffets, at, 8).filter((one) => one.from > at).sort((a, b) => a.from - b.from)[0] ?? null;

@@ -2,6 +2,7 @@
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { finalPrice, getMealItemIds } from "../../constants";
+import { mealOn } from "../meals/times";
 import { clock, Now, readClock } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { offersForMenu } from "./offers";
@@ -83,6 +84,7 @@ export async function readMenu(stay: Stay | null) {
     phase: now.phase,
     line: now.line,
     buffet: now.buffet,
+    meal: now.buffet && mealOn(settings.buffets), // the one guests can mark on their phone at this buffet
     until: now.until,
     name: stay ? firstName(stay.name) : null,
     dishes: food.map((dish) => ({

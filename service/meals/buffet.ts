@@ -8,7 +8,7 @@ import { oncePerPerson, personKey, shortNames } from "../ordering/guest";
 import { clock, MINUTE } from "../ordering/hours";
 import { getOrderingSettings } from "../ordering/settings";
 import { cameAt, Cell, countOf, DayList, Db, Guest, readDay, takeTurns, tick } from "./list";
-import { nextServing, Serving, servingAt } from "./times";
+import { Meal, nextServing, Serving, servingAt } from "./times";
 
 const servingNow = async (at: number) => servingAt((await getOrderingSettings()).buffets, at);
 
@@ -17,7 +17,10 @@ export async function mealNow(at = Date.now()) {
   const { buffets } = await getOrderingSettings();
   const now = servingAt(buffets, at);
   const next = now ? null : nextServing(buffets, at);
-  return { now: now && { meal: now.meal, until: clock(now.to) }, next: next && { meal: next.meal, from: clock(next.from) } };
+  return {
+    now: now && { meal: now.meal, hours: at < now.from ? `from ${clock(now.from)}` : `until ${clock(now.to)}` },
+    next: next && { meal: next.meal, from: clock(next.from) },
+  };
 }
 
 type Eater = Guest & { id: string; short: string; cell: Cell };
@@ -65,7 +68,8 @@ async function forEater({ room, person }: Who, work: (found: Found) => Promise<o
   return done;
 }
 
-const plates = ({ veg, nonveg }: { veg: number; nonveg: number }) => ({ ok: true, veg, nonveg });
+// What the green page shows. `ago` is how long the meal is marked already, in ms.
+const green = (meal: Meal, { veg, nonveg }: { veg: number; nonveg: number }, ago = 0) => ({ ok: true, meal, veg, nonveg, ago });
 
 // The first answer can get lost on the way, so for a while the same phone gets its green page again.
 const SAME_PHONE = 10 * MINUTE;
@@ -73,12 +77,13 @@ const SAME_PHONE = 10 * MINUTE;
 async function stamp({ guest, serving, list, at, db }: Found, phone: string) {
   const { cell } = guest;
   if (cell.came) {
-    const again = cell.phone === phone && at - cell.came.getTime() < SAME_PHONE;
-    return again ? plates(cell) : { ok: false, reason: "already", at: cameAt(cell.came, serving) };
+    const ago = at - cell.came.getTime();
+    if (cell.phone === phone && ago < SAME_PHONE) return green(serving.meal, cell, ago);
+    return { ok: false, reason: "already", meal: serving.meal, at: cameAt(cell.came, serving) };
   }
   if (countOf(cell) === 0) return { ok: false, reason: "not_planned" };
   await tick(list, serving.meal, guest.booking_id, { came: true, at: new Date(at), by: "guest", phone }, db);
-  return plates(cell);
+  return green(serving.meal, cell);
 }
 
 export const come = (who: Who) => forEater(who, (found) => stamp(found, who.phone));
@@ -136,7 +141,7 @@ export async function readAnswer(id: string) {
   if (!request.answer && request.asked_at.getTime() > Date.now() - ASKING_ENDS) return { ok: false, reason: "waiting" };
   if (request.answer !== "added") return refused;
   const guest = (await readDay(request.day)).guests.find((one) => one.booking_id === request.booking_id);
-  return plates(guest?.meals[request.meal as Serving["meal"]] ?? { veg: request.kind === "veg" ? 1 : 0, nonveg: request.kind === "nonveg" ? 1 : 0 });
+  return green(request.meal, guest?.meals[request.meal as Meal] ?? { veg: request.kind === "veg" ? 1 : 0, nonveg: request.kind === "nonveg" ? 1 : 0 });
 }
 
 export async function stopAsking(id: string) {
