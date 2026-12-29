@@ -125,7 +125,7 @@ def old_remove():
     if old()["State"]["Name"] != "stopped" or not a or not names(a["PublicIp"]) or not visit(a["PublicIp"]): stop("first the new server has to do everything alone, with today's one switched off.")
     if not i or i["State"] != "available": stop("there is no copy of its disk.")
     e.terminate_instances(InstanceIds=[OLD]); e.get_waiter("instance_terminated").wait(InstanceIds=[OLD])
-    sys.exit("Today's server is gone. Disks left over: " + (" ".join(v["VolumeId"] for v in e.describe_volumes(Filters=[{"Name": "status", "Values": ["available"]}])["Volumes"]) or "none"))
+    print("Today's server is gone. Disks left over:", " ".join(v["VolumeId"] for v in e.describe_volumes(Filters=[{"Name": "status", "Values": ["available"]}])["Volumes"]) or "none"); sys.exit()
 
 def new_off():
     n = new() or stop("there is no new server."); e.stop_instances(InstanceIds=[n["InstanceId"]]); e.get_waiter("instance_stopped").wait(InstanceIds=[n["InstanceId"]])

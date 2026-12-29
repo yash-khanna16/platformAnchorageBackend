@@ -73,7 +73,7 @@ case "${1:-}" in
     [ "$(code http://1.1.1.1/ 4)" = 000 ] || stop "this machine can reach the internet, so it is not the new one, or its doors are open already. Nothing was changed."
     sleep_app; runs $APP && stop "the server app still runs."
     for c in $("${D[@]}" ps -aq --filter status=exited --filter status=created); do "${D[@]}" update --restart=no "$c" > /dev/null; done
-    more="$("${D[@]}" ps --format '{{.Names}}' | grep -vxF -e ${WEB// / -e } | tr '\n' ' ')"; [ -z "$more" ] || stop "something else started here: $more"
+    for c in $("${D[@]}" ps --format '{{.Names}}' | grep -vxF -e ${WEB// / -e }); do "${D[@]}" update --restart=no "$c" > /dev/null; "${D[@]}" stop -t 2 "$c" > /dev/null; echo "$c had started here too and sleeps now."; done
     if [ -z "$(swapon --show)" ]; then
       sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none && sudo chmod 600 /swapfile && sudo mkswap /swapfile > /dev/null && sudo swapon /swapfile || stop "I could not make the reserve memory."
       echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab > /dev/null; echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/90-reserve-memory.conf > /dev/null; sudo sysctl -q -p /etc/sysctl.d/90-reserve-memory.conf
