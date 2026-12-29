@@ -1,6 +1,6 @@
 import { Router } from "express";
 import * as controller from "../controllers/guestcontroller";
-import { askDeletePassword } from "../middlewares/middleware";
+import { askOwnPassword } from "../service/staff/login";
 const router = Router();
 
 router.get("/getGuests", controller.getAllGuests);
@@ -11,7 +11,7 @@ router.post("/addBooking", controller.addBooking);
 router.post("/editBooking", controller.editBooking);
 router.post("/getAvailableRooms", controller.getAvailableRooms);
 // router.get("/getThisRooms",getThisRooms);
-router.get("/deleteBooking", askDeletePassword("/api/admin/deleteBooking", "bookingid"), controller.deleteBooking);
+router.get("/deleteBooking", askOwnPassword("/api/admin/deleteBooking", "bookingid"), controller.deleteBooking);
 // router.post('/findConflict',findConflict);
 router.get("/instantAvailableRooms", controller.instantAvailableRooms);
 router.post("/addRoom", controller.addRoom);

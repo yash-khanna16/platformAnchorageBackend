@@ -38,7 +38,6 @@ JOIN
     order_details od ON o.order_id = od.order_id;
 `;
 
-export const getAdmin = "Select * FROM admin where email=$1";
 
 export const addGuestQuery = "INSERT INTO guests (email,name,phone,company,vessel,rank, id)values($1,$2,$3,$4,$5,$6,$7)";
 
@@ -227,8 +226,6 @@ FROM logs
 LEFT JOIN guests ON guests.email = logs.guest_email`;
 
 export const addToAuditLogs = "insert into audit_logs(audit_id,time,author,api_call,name,phone)values($1,$2,$3,$4,$5,$6)";
-
-export const fetchAdminByPass = "select * from admin where delete_password=$1";
 
 export const getAuditLogsServiceQuery = "select * from audit_logs ";
 

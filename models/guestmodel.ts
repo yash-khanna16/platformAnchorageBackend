@@ -3,7 +3,6 @@ import pool, { withTransaction } from "../db";
 import {
   getAllGuests,
   getNamedGuests,
-  getAdmin,
   addGuestQuery,
   fetchResv,
   addBookingDetails,
@@ -34,7 +33,6 @@ import {
   fetchMealsByBookingIdQuery,
   fetchBookingLogsQuery,
   addToAuditLogs,
-  fetchAdminByPass,
   getAuditLogsServiceQuery,
   fetchBookingDetailsQuery,
   fetchPassengerDetailsQuery,
@@ -182,16 +180,6 @@ export async function fetchAllGuests(): Promise<GuestData[]> {
 export async function fetchGuests(): Promise<QueryResult<any>> {
   try {
     const result = await pool.query(getAllGuests);
-    return result;
-  } catch (error) {
-    throw error;
-  }
-}
-
-export async function fetchAdmin(adminId: string): Promise<QueryResult<any>> {
-  try {
-    console.log("hello")
-    const result = await pool.query(getAdmin, [adminId]);
     return result;
   } catch (error) {
     throw error;
@@ -780,14 +768,6 @@ export async function addAuditLogsModal(newAuditData: { user: string, endpoint: 
   try {
     const result = await pool.query(addToAuditLogs, [newAuditData.auditId, newAuditData.time, newAuditData.user, newAuditData.endpoint, newAuditData.name, newAuditData.phone]);
     return result;
-  } catch (error) {
-    throw error;
-  }
-}
-export async function fetchAdminByPassword(password: string) {
-  try {
-    const result = await pool.query(fetchAdminByPass, [password]);
-    return result.rows;
   } catch (error) {
     throw error;
   }

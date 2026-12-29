@@ -5,7 +5,8 @@
 // one place that decides who may see what.
 import { Server as HttpServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
-import { staffFromToken } from "./middlewares/stafftoken";
+import { may } from "./service/staff/access";
+import { whoIs } from "./service/staff/login";
 
 let io: SocketIOServer | undefined;
 
@@ -17,17 +18,33 @@ export function initializeSocket(server: HttpServer) {
     },
   });
 
-  // Only signed-in staff can connect.
-  io.use((socket, next) => {
-    if (staffFromToken(socket.handshake.auth?.token)) next();
-    else next(new Error("Please sign in"));
+  // Only for people who are signed in and may see the orders.
+  io.use(async (socket, next) => {
+    try {
+      const staff = await whoIs(socket.handshake.auth?.token);
+      if (!staff) return next(new Error("Please sign in"));
+      if (!may(staff, "orders")) return next(new Error("No access to the orders"));
+      socket.data.email = staff.email;
+      next();
+    } catch (error) {
+      console.error("Could not look up a staff login:", error);
+      next(new Error("The server is busy"));
+    }
   });
 
   // Tells the screen that it will hear about every change from now on. Until a screen
   // hears this, it has to keep checking by itself.
   io.on("connection", (socket) => {
+    socket.join(roomOf(socket.data.email));
     socket.emit("staff_ready");
   });
+}
+
+const roomOf = (email: string) => `staff ${email}`;
+
+// When somebody's access changes. Their screens call again, and get what they may have now.
+export function hangUp(email: string) {
+  io?.in(roomOf(email)).disconnectSockets(true);
 }
 
 // Never throws. An order must go through even when no screen can be told about it.
