@@ -44,7 +44,7 @@ import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
 import { priorityQueue } from "./priorityqueue";
-import { fillWelcomeText } from "./ordering/mail";
+import { fillWelcomeText, sender } from "./ordering/mail";
 import { resolve } from "path";
 import { error } from "console";
 
@@ -626,7 +626,7 @@ export async function triggerBooking(booking: BookingData) {
     content = fillWelcomeText(content, booking);
     const subject = result.subject;
     const mailOptions = {
-      from: process.env.NODE_MAIL_FROM_EMAIL,
+      from: sender(process.env.NODE_MAIL_FROM_EMAIL),
       to: booking.email,
       subject: subject,
       text: content,
