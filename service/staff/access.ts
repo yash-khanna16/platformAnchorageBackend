@@ -98,6 +98,11 @@ export const staffRules: Record<string, Rule> = {
   "/change": quiet(),
   "/newlink": quiet(),
   "/remove": quiet(),
+  "/caretakers": quiet(),
+  "/caretakers/add": quiet(),
+  "/caretakers/change": quiet(),
+  "/caretakers/newlink": quiet(),
+  "/caretakers/remove": quiet(),
 };
 
 // The staff app goes by the header. The status alone says too little: 401 also stands for

@@ -32,6 +32,11 @@ for (const [n, owner] of full.entries()) {
   check(`owner ${n + 1} of ${full.length} is let in and sees the staff`, people.status === 200 && people.body?.length === logins.length, `got ${people.status}`);
 }
 
+const caretakers = await ask("/api/staff/caretakers", tokenFor(full[0]));
+check("the owners see the caretakers", Array.isArray(caretakers.body), `got ${caretakers.status}: has the database script run?`);
+const meals = await ask("/api/meals/today");
+check("the meal list opens only with a caretaker's link", meals.status === 401 && meals.why === "signed-out", `got ${meals.status}`);
+
 const other = logins.find(({ access }) => access.includes("bookings"));
 if (other) {
   const [guests, people] = [await ask("/api/admin/searchAllGuest", tokenFor(other)), await ask("/api/staff/people", tokenFor(other))];
