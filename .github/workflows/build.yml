@@ -1,0 +1,52 @@
+# Builds this app on GitHub, so that the server does not have to.
+#
+# Only branches called release/... are built, for example:
+#   git push origin HEAD:release/2027-01-05
+# Nothing goes live here. That is started on the server, with scripts/release.sh from the
+# server's repository.
+name: build
+on:
+  push:
+    branches: ["release/**"]
+
+# id-token lets AWS check that it is this repository asking. No password is kept on GitHub.
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      APP: anchorage-backend
+      ROLE: ${{ vars.AWS_BUILD_ROLE }}    # not set: it only builds and keeps nothing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        if: env.ROLE != ''
+        with:
+          role-to-assume: ${{ env.ROLE }}
+          aws-region: ap-south-1
+          mask-aws-account-id: true
+      - name: Build
+        run: |
+          version=${GITHUB_SHA::7}
+          label="org.opencontainers.image.revision=$GITHUB_SHA"
+          if [ -z "$ROLE" ]; then
+            docker build --label "$label" -t "$APP:$version" .
+          else
+            store="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.ap-south-1.amazonaws.com"
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$store"
+            # what did not change since the last build is taken from there, so the server fetches little
+            docker buildx build --push --provenance=false --label "$label" \
+              --cache-from "type=registry,ref=$store/$APP:newest" --cache-to type=inline \
+              -t "$store/$APP:$version" -t "$store/$APP:newest" .
+          fi
+          echo "Built $APP $version" | tee -a "$GITHUB_STEP_SUMMARY"

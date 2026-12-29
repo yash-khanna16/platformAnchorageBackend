@@ -5,6 +5,9 @@
 #   bash scripts/deploy.sh         build it, test it beside the live version, then swap
 #   bash scripts/deploy.sh undo    go back to the version that was live before
 #
+# With BUILT=<image> it takes a version that GitHub has built already, instead of
+# building it here. scripts/release.sh in the server's repository does that.
+#
 # The live version is not touched until the new one has passed its checks, and it
 # comes back by itself if anything goes wrong after the swap.
 
@@ -114,8 +117,14 @@ done < <("${D[@]}" inspect -f '{{range $p, $b := .HostConfig.PortBindings}}{{ran
 echo "        OK. $(wc -l < "$SETTINGS") settings copied, port $HOST_PORT."
 
 # ---- 2. Build ----------------------------------------------------------------
-say "2 of 4  Building the new version. This takes a few minutes..."
-"${D[@]}" build -t "$IMAGE" "$HERE" > "$BUILD_LOG" 2>&1 || { tail -15 "$BUILD_LOG"; give_up "the build failed."; }
+if [ -n "${BUILT:-}" ]; then
+  say "2 of 4  Taking the version that GitHub has built..."
+  "${D[@]}" tag "$BUILT" "$IMAGE" || give_up "there is no $BUILT on this server."
+  "${D[@]}" rmi "$BUILT" >/dev/null      # only the name: that one must never move to a later version
+else
+  say "2 of 4  Building the new version. This takes a few minutes..."
+  "${D[@]}" build -t "$IMAGE" "$HERE" > "$BUILD_LOG" 2>&1 || { tail -15 "$BUILD_LOG"; give_up "the build failed."; }
+fi
 echo "        OK."
 
 # ---- 3. Test it beside the live version --------------------------------------
