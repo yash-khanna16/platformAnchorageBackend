@@ -40,6 +40,7 @@ import {
   leavePastMeals,
   moveOpenOrders,
 } from "../models/guestmodel";
+import { readFollowUps } from "./ordering/lowratings";
 import { deleteMovementByBookingIdService } from "./movementservice";
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
@@ -939,17 +940,10 @@ export function getAuditLogsService(): Promise<any> {
       });
   });
 }
-export function fetchAllFeedbackService(): Promise<any> {
-  return new Promise(async (resolve, reject) => {
-    fetchAllFeedbackModel()
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("internal server error");
-      });
-  });
+// Each low rating also says whether staff have followed it up.
+export async function fetchAllFeedbackService(): Promise<any> {
+  const [feedbacks, followUps] = await Promise.all([fetchAllFeedbackModel(), readFollowUps()]);
+  return feedbacks.map((feedback: any) => ({ ...feedback, follow_up: feedback.rating >= 1 && feedback.rating <= 3 ? followUps.get(feedback.rated) ?? null : null }));
 }
 export function fetchAllRoomsService(): Promise<any> {
   return new Promise(async (resolve, reject) => {

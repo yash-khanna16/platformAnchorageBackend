@@ -25,6 +25,8 @@ router.get("/fetchOccupancyByBooking", controller.fetchOccupancyByBookingId);
 router.get("/fetchBookingLogs",controller.getBookingLogs)
 router.get("/fetchAuditLog",controller.getAuditLogs)
 router.get("/fetchAllFeedback",controller.fetchAllFeedback)
+router.get("/countLowRatings", controller.countLowRatings);
+router.post("/followUpLowRating", controller.followUpLowRating);
 router.post("/getMigrationRooms",controller.getMigrationRooms)
 router.get("/getAllRooms", controller.getAllRooms);
 router.get("/getSignedDocumentUrl", controller.getSignedDocumentUrl);

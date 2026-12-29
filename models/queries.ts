@@ -243,21 +243,29 @@ export const fetchPassengerDetailsQuery = "SELECT * FROM passengers where passen
 
 export const fetchExternalPassengerDetailsQuery = "SELECT * FROM external_passenger where passenger_id=$1";
 
+// A stay can be in both tables for a while, with a small difference. Its rating is listed once.
+const eachStayOnce = `(
+  SELECT * FROM bookings
+  UNION ALL
+  SELECT * FROM logs WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE bookings.booking_id = logs.booking_id)
+)`;
+
+// Until 29 Dec 2026 a popup of the guest app saved 0 instead of the guest's stars, and lost the
+// comment too. Those rows say nothing about the stay.
 export const fetchAllFeedbackQuery = `
   SELECT 
     f.type, 
     ${guestName("b", "g")} AS name, 
     b.room, 
+    ${guestPhone("b", "g")} AS phone,
+    f.type || ':' || f.booking_id AS rated,
     f.rating, 
     f.comment, 
     f.last_modified  
   FROM feedback AS f 
-  JOIN (
-    SELECT * FROM bookings
-    UNION
-    SELECT * FROM logs
-  ) AS b ON f.booking_id = b.booking_id 
+  JOIN ${eachStayOnce} AS b ON f.booking_id = b.booking_id 
   LEFT JOIN guests AS g ON b.guest_email = g.email
+  WHERE f.rating BETWEEN 1 AND 5
 `;
 
 
@@ -266,16 +274,14 @@ export const fetchAllOrderFeedbackQuery = `
     'order' AS type, 
     ${guestName("b", "g")} AS name, 
     o.room, 
+    ${guestPhone("b", "g")} AS phone,
+    'order:' || o.order_id AS rated,
     o.order_id, 
     o.rating, 
     o.feedback AS comment, 
     to_timestamp(o.created_at::bigint / 1000) AS last_modified 
   FROM orders AS o 
-  JOIN (
-    SELECT * FROM bookings
-    UNION
-    SELECT * FROM logs
-  ) AS b ON b.booking_id = o.booking_id 
+  JOIN ${eachStayOnce} AS b ON b.booking_id = o.booking_id 
   LEFT JOIN guests AS g ON b.guest_email = g.email
   WHERE o.rating != -1
 `;
@@ -292,4 +298,4 @@ JOIN guests
     ON bookings.guest_email = guests.email
 WHERE bookings.room = $1
   AND CURRENT_TIMESTAMP BETWEEN bookings.checkin AND bookings.checkout;
-`;
+`;

@@ -1,4 +1,6 @@
 import { Request, Response } from "express";
+import { staffFromToken } from "../middlewares/stafftoken";
+import { countOpenLowRatings, markFollowedUp, ratedFrom } from "../service/ordering/lowratings";
 import AWS from "aws-sdk";
 import {
   getGuests,
@@ -405,14 +407,28 @@ export const getAuditLogs = async (req: Request, res: Response) => {
 
 export const fetchAllFeedback = async (req: Request, res: Response) => {
   try {
-    fetchAllFeedbackService()
-      .then((result) => {
-        res.status(200).send(result);
-      })
-      .catch((error) => {
-        res.status(500).send({ message: "Internal Server Error" });
-      });
+    res.status(200).send(await fetchAllFeedbackService());
   } catch (error) {
+    console.error("Error fetching feedback:", error);
+    res.status(500).send({ message: "Something went wrong, Please try again!" });
+  }
+};
+export const countLowRatings = async (req: Request, res: Response) => {
+  try {
+    res.status(200).send({ open: await countOpenLowRatings() });
+  } catch (error) {
+    console.error("Error counting low ratings:", error);
+    res.status(500).send({ message: "Something went wrong, Please try again!" });
+  }
+};
+export const followUpLowRating = async (req: Request, res: Response) => {
+  const rated = ratedFrom(req.body?.rated);
+  if (!rated || typeof req.body.done !== "boolean") return res.status(400).send({ message: "Something went wrong, Please try again!" });
+  try {
+    const found = await markFollowedUp(rated, req.body.done, staffFromToken(req.headers.token)?.email ?? "");
+    res.status(found ? 200 : 404).send({ message: found ? "Saved" : "This rating is no longer there." });
+  } catch (error) {
+    console.error("Error marking a low rating:", error);
     res.status(500).send({ message: "Something went wrong, Please try again!" });
   }
 };
