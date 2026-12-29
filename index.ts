@@ -15,6 +15,7 @@ import cosroutes from "./routes/cosroutes";
 import { caretakerMealRoutes, deskMealRoutes } from "./routes/mealroutes";
 import orderingroutes from "./routes/orderingroutes";
 import staffRoutes from "./routes/staffroutes";
+import brandRoutes from "./routes/brandroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
 import { startSorryEmails } from "./service/ordering/lowratings";
@@ -74,6 +75,7 @@ app.use("/api/movement", signedIn, gate(tripRules), movementroutes);
 app.use("/api/meals", caretakerOnly, caretakerMealRoutes);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
+app.use("/api/brand", brandRoutes);
 
 // app.get("/test", (req:Request, res:Response)=>{
 //     pool.query("SELECT *FROM guests").then((results:any)=>{
