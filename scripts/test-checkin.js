@@ -30,12 +30,13 @@ const storage = new AWS.S3({
   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
 });
 
+// Whole minutes, as the forms save them. Seconds in a check-out stand for a change of the room.
 async function start() {
   await db.query(
     `INSERT INTO bookings (booking_id, room, guest_name, guest_email, guest_phone, guest_company, guest_vessel,
        guest_rank, guest_id_number, checkin, checkout, meal_veg, meal_non_veg, breakfast, remarks, additional_info)
      SELECT id, 'TEST', name, email, '000000000' || right(id, 1), 'TEST', 'TEST', 'TEST', 'TEST',
-       now() - interval '1 minute', now() + interval '2 hours', 0, 0, 0, '', ''
+       date_trunc('minute', now()) - interval '1 minute', date_trunc('minute', now()) + interval '2 hours', 0, 0, 0, '', ''
      FROM unnest($1::text[], $2::text[], $3::text[]) AS stays (id, name, email)`,
     [IDS, ["Own Phone", "Front Desk"], [EMAILS[0], NOBODY[1]]]
   );
