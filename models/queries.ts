@@ -250,6 +250,8 @@ const eachStayOnce = `(
   SELECT * FROM logs WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE bookings.booking_id = logs.booking_id)
 )`;
 
+// Until 29 Dec 2026 a popup of the guest app saved 0 instead of the guest's stars, and lost the
+// comment too. Those rows say nothing about the stay.
 export const fetchAllFeedbackQuery = `
   SELECT 
     f.type, 
@@ -263,6 +265,7 @@ export const fetchAllFeedbackQuery = `
   FROM feedback AS f 
   JOIN ${eachStayOnce} AS b ON f.booking_id = b.booking_id 
   LEFT JOIN guests AS g ON b.guest_email = g.email
+  WHERE f.rating BETWEEN 1 AND 5
 `;
 
 
