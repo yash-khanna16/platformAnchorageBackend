@@ -1,7 +1,7 @@
 // Live updates for staff screens.
 //
-// This is only a doorbell. It says "the orders changed" and carries no guest details.
-// A screen that hears it asks for the orders again with its own staff login, so there is
+// This is only a doorbell. It says "the orders changed" or "the meals changed" and carries no
+// guest details. A screen that hears it asks again with its own staff login, so there is
 // one place that decides who may see what.
 import { Server as HttpServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
@@ -31,10 +31,12 @@ export function initializeSocket(server: HttpServer) {
 }
 
 // Never throws. An order must go through even when no screen can be told about it.
-export function tellStaffOrdersChanged() {
+function ring(what: "orders_changed" | "meals_changed") {
   try {
-    io?.emit("orders_changed");
+    io?.emit(what);
   } catch (error) {
-    console.error("Could not tell the staff screens about an order: ", error);
+    console.error(`Could not tell the staff screens: ${what}`, error);
   }
 }
+export const tellStaffOrdersChanged = () => ring("orders_changed");
+export const tellStaffMealsChanged = () => ring("meals_changed");

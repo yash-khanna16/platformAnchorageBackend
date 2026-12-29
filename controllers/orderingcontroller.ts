@@ -5,6 +5,7 @@
 // `ok: false` and a `reason`. 400 means the request itself is broken, 500 that we failed.
 import { NextFunction, Request, Response } from "express";
 import pool from "../db";
+import { whoEats } from "../service/meals/buffet";
 import { checkIn, namePhoto, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
@@ -24,11 +25,11 @@ export const answer = (work: Handler) => async (req: Request, res: Response, _ne
   }
 };
 
-function text(value: unknown, what: string, max = 200): string {
+export function text(value: unknown, what: string, max = 200): string {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new BadInput(`${what} is missing.`);
   return value.trim();
 }
-const roomOf = (req: Request) => text(req.headers.room ?? req.body?.room, "The room", 40);
+export const roomOf = (req: Request) => text(req.headers.room ?? req.body?.room, "The room", 40);
 const digitsOf = (value: unknown, count: number) => {
   const digits = typeof value === "string" ? value.trim() : "";
   if (!new RegExp(`^\\d{${count}}$`).test(digits)) throw new BadInput(`Enter all ${count} digits.`);
@@ -79,7 +80,15 @@ export const rate = forGuest(async (stay, req) => {
 
 // ---- Online check-in
 
-export const waiting = answer((req) => whoIsWaiting(roomOf(req)));
+// The same code stands at the front desk and at the buffet, so the answer also says who can eat now.
+export const waiting = answer(async (req) => {
+  const room = roomOf(req);
+  const eating = await whoEats(room).catch((error) => {
+    console.error("The meals could not be read. Check-in goes on without them:", error);
+    return null;
+  });
+  return { ...(await whoIsWaiting(room)), eating };
+});
 export const photo = answer((req) => {
   const type = text(req.body?.type, "The kind of file");
   if (!/^[a-z0-9]{2,5}$/.test(type)) throw new BadInput("This kind of file can't be used.");

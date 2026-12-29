@@ -5,6 +5,7 @@
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
+import { tellStaffMealsChanged } from "../../socket";
 import { upsertGuestForCheckInQuery } from "../../models/cosqueries";
 import { guestName, guestRank } from "../../models/guestDetailsSql";
 import { BadInput } from "./errors";
@@ -98,6 +99,7 @@ export async function checkIn(room: string, { person, front, back, email, signIn
 
   const { guest, first } = done;
   if (first) planCheckInEmail(guest.booking_id);
+  tellStaffMealsChanged(); // the meal list says when somebody arrived
   return signIn ? { ok: true, token: tokenFor(guest) } : { ok: true };
 }
 

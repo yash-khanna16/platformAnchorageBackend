@@ -11,6 +11,7 @@ import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
+import { deskMealRoutes } from "./routes/mealroutes";
 import orderingroutes from "./routes/orderingroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
@@ -85,6 +86,7 @@ app.post("/createlogin", verifyAdmin, requireSuperadmin, async (req: Request, re
 app.get("/loginAdmin", loginAdmin);
 
 app.use("/api/admin/cos", verifyAdmin, cosAdminRoutes);
+app.use("/api/admin/meals", verifyAdmin, deskMealRoutes);
 app.use("/api/admin", verifyAdmin, guestRoutes);
 app.use("/api/analytics", verifyAdmin, analyticsroutes);
 app.use("/api/movement", verifyAdmin, movementroutes);
