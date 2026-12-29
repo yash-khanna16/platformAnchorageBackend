@@ -6,6 +6,7 @@ import pool, { withTransaction } from "../../db";
 import { tellStaffMealsChanged } from "../../socket";
 import { oncePerPerson, personKey, shortNames } from "../ordering/guest";
 import { clock, MINUTE } from "../ordering/hours";
+import { readFreeOffer } from "../ordering/menu";
 import { getOrderingSettings } from "../ordering/settings";
 import { cameAt, Cell, countOf, DayList, Db, Guest, readDay, takeTurns, tick } from "./list";
 import { Meal, nextServing, Serving, servingAt } from "./times";
@@ -53,23 +54,32 @@ export async function whoEats(room: string, at = Date.now()) {
 type Who = { room: string; person: string; phone: string }; // phone: a random key, to know the same phone again
 type Found = { guest: Eater; serving: Serving; list: DayList; at: number; db: Db };
 
+// The green page has a button with the free dish of the menu. The meal counts without it, so nothing
+// that goes wrong here may reach the guest.
+async function withOffer(answer: object, { booking_id, room }: Pick<Guest, "booking_id" | "room">) {
+  const offer = await readFreeOffer(booking_id, room).catch((error) => console.log("No offer on the green page:", error));
+  return offer ? { ...answer, offer } : answer;
+}
+
 // Finds the guest, and does the work while nobody else changes this day.
 async function forEater({ room, person }: Who, work: (found: Found) => Promise<object>) {
   const at = Date.now();
   const serving = await servingNow(at);
   if (!serving) return { ok: false, reason: "closed" };
+  let eater: Eater | undefined;
   const done = await withTransaction(async (db) => {
     await takeTurns(serving.day, db);
     const list = await readDay(serving.day, at, db);
-    const guest = eatersIn(room, list, serving).find(({ id }) => id === person);
-    return guest ? work({ guest, serving, list, at, db }) : { ok: false, reason: "gone" };
+    eater = eatersIn(room, list, serving).find(({ id }) => id === person);
+    return eater ? work({ guest: eater, serving, list, at, db }) : { ok: false, reason: "gone" };
   });
   tellStaffMealsChanged();
-  return done;
+  return eater && isGreen(done) ? withOffer(done, eater) : done; // after the transaction, so that nobody waits for it
 }
 
 // What the green page shows. `ago` is how long the meal is marked already, in ms.
 const green = (meal: Meal, { veg, nonveg }: { veg: number; nonveg: number }, ago = 0) => ({ ok: true, meal, veg, nonveg, ago });
+const isGreen = (answer: object) => "veg" in answer;
 
 // The first answer can get lost on the way, so for a while the same phone gets its green page again.
 const SAME_PHONE = 10 * MINUTE;
@@ -141,7 +151,8 @@ export async function readAnswer(id: string) {
   if (!request.answer && request.asked_at.getTime() > Date.now() - ASKING_ENDS) return { ok: false, reason: "waiting" };
   if (request.answer !== "added") return refused;
   const guest = (await readDay(request.day)).guests.find((one) => one.booking_id === request.booking_id);
-  return green(request.meal, guest?.meals[request.meal as Meal] ?? { veg: request.kind === "veg" ? 1 : 0, nonveg: request.kind === "nonveg" ? 1 : 0 });
+  const answer = green(request.meal, guest?.meals[request.meal as Meal] ?? { veg: request.kind === "veg" ? 1 : 0, nonveg: request.kind === "nonveg" ? 1 : 0 });
+  return guest ? withOffer(answer, guest) : answer;
 }
 
 export async function stopAsking(id: string) {

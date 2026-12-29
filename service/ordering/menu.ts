@@ -5,8 +5,8 @@ import { finalPrice, getMealItemIds } from "../../constants";
 import { mealOn } from "../meals/times";
 import { clock, Now, readClock } from "./hours";
 import { getOrderingSettings } from "./settings";
-import { offersForMenu } from "./offers";
-import { firstName, Stay } from "./guest";
+import { offersForMenu, readOffers } from "./offers";
+import { firstName, readStay, Stay } from "./guest";
 
 export type Kind = "food" | "essentials";
 export type Dish = {
@@ -61,6 +61,23 @@ export const fromLabel = (now: Now, dayAndNight: boolean): string | null => {
   const at = now.nextTime(dayAndNight);
   return at === null ? null : clock(at);
 };
+
+// The free dish this guest can still have, for the button below the green page at the buffet. Null when
+// it is used up, or when it can't be ordered right now.
+export async function readFreeOffer(booking_id: string, room: string): Promise<string | null> {
+  const [settings, dishes, stay] = await Promise.all([getOrderingSettings(), readDishes(), readStay(booking_id, room)]);
+  const now = readClock(settings);
+  const ready = dishes.filter((dish) => dish.kind === "food" && dish.available && now.canOrder(dish.day_and_night));
+  if (!stay || ready.length === 0) return null;
+
+  const offer = (await readOffers(stay)).find(({ type, free, groups, dishes: rules }) => {
+    const isFree = (dish: Dish) => free.some((one) => one.item_id === dish.item_id);
+    const opens = (dish: Dish) =>
+      groups.length + rules.length === 0 || groups.includes(dish.category_id) || rules.some((one) => one.item_id === dish.item_id);
+    return type === "free_item" && ready.some(isFree) && ready.some((dish) => !isFree(dish) && opens(dish));
+  });
+  return offer?.title ?? null;
+}
 
 export async function readMenu(stay: Stay | null) {
   const [settings, all] = await Promise.all([getOrderingSettings(), readDishes()]);
