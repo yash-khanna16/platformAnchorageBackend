@@ -68,6 +68,7 @@ export const orderRules: Record<string, Rule> = {
   "/addOrder": logged("orders"),
   "/fetchOrderingSettings": quiet("orders"),
   "/saveOrderingSettings": logged("orders"),
+  "/changeOrderingSettings": logged("orders"),
   "/fetchAllItems": quiet("orders", "menu"),
   "/putItem": logged("menu"),
   "/updateItem": logged("menu"),

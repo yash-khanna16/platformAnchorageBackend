@@ -11,7 +11,7 @@ import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
 import { readMenu } from "../service/ordering/menu";
 import { checkItems, checkKind, placeOrder, rateOrder, readCart, readMyStay, readOrders } from "../service/ordering/order";
-import { getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
+import { changeOrderingSettings, getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 
@@ -114,6 +114,7 @@ export const checkin = answer((req) => {
 
 export const fetchOrderingSettings = answer(() => getOrderingSettings());
 export const putOrderingSettings = answer((req) => saveOrderingSettings(req.body));
+export const patchOrderingSettings = answer((req) => changeOrderingSettings(req.body));
 export const saveDayAndNight = answer(async (req) => {
   const { item_id, day_and_night } = req.body ?? {};
   if (typeof item_id !== "string" || typeof day_and_night !== "boolean") throw new BadInput("The item is missing.");

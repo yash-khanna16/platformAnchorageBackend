@@ -54,15 +54,64 @@ export async function getOrderingSettings(db: Pick<PoolClient, "query"> = pool):
   return rows[0] ? checkSettings(rows[0].value) : DEFAULT_SETTINGS;
 }
 
-export async function saveOrderingSettings(value: unknown): Promise<OrderingSettings> {
+type Db = Pick<PoolClient, "query">;
+
+async function write(value: unknown, db: Db): Promise<OrderingSettings> {
   const settings = checkSettings(value);
   // "7 pm to 10 am" is a slip, and it would stop all orders through the night. Until midnight is fine.
   const slip = settings.buffets.find((one) => one.days !== "off" && one.to < one.from && one.to !== "00:00");
   if (slip) throw new BadInput(`${slip.name} ends before it starts. Please check am and pm.`);
-  await pool.query(
+  await db.query(
     `INSERT INTO settings (key, value) VALUES ('ordering', $1)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, modified_at = now()`,
     [JSON.stringify(settings)]
   );
   return settings;
+}
+
+// Everything at once. Only for staff pages that were open before changeOrderingSettings existed.
+export const saveOrderingSettings = (value: unknown) => write(value, pool);
+
+// Changes single fields of one part, so that two people on the page never undo each other's work:
+//   { part: "switches" | "kitchen" | "buffet", name (of the buffet), was: { to: "15:00" }, now: { to: "15:30" } }
+// `was` is what the screen showed before. If somebody else changed the same field meanwhile, nothing
+// is saved and `clash` is true. The same change can safely arrive twice.
+export async function changeOrderingSettings(change: any): Promise<{ settings: OrderingSettings; clash: boolean }> {
+  const { part, name, was, now } = change ?? {};
+  if (!was || !now || typeof was !== "object" || typeof now !== "object") throw new BadInput("The change is missing.");
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    // There is no row before the first change, and only a row can be locked.
+    await db.query("INSERT INTO settings (key, value) VALUES ('ordering', $1) ON CONFLICT (key) DO NOTHING", [
+      JSON.stringify(DEFAULT_SETTINGS),
+    ]);
+    await db.query("SELECT 1 FROM settings WHERE key = 'ordering' FOR UPDATE");
+    const settings = await getOrderingSettings(db);
+
+    const parts: Record<string, [object | undefined, string[]]> = {
+      switches: [settings, ["open", "during_buffets", "snow"]],
+      kitchen: [settings.kitchen, ["from", "to"]],
+      buffet: [settings.buffets.find((buffet) => buffet.name === name), ["from", "to", "days"]],
+    };
+    const [target, fields] = (Object.keys(parts).includes(part) && parts[part]) || [undefined, []];
+    if (!target) throw new BadInput("This is not on the Ordering page any more. Please reload the page.");
+    const changed = Object.keys(now);
+    if (changed.length === 0 || !changed.every((field) => fields.includes(field))) throw new BadInput("This can't be changed.");
+
+    const current = target as Record<string, unknown>;
+    if (changed.some((field) => current[field] !== was[field] && current[field] !== now[field])) {
+      await db.query("ROLLBACK");
+      return { settings, clash: true };
+    }
+    Object.assign(target, now);
+    const saved = await write(settings, db);
+    await db.query("COMMIT");
+    return { settings: saved, clash: false };
+  } catch (error) {
+    await db.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    db.release();
+  }
 }
