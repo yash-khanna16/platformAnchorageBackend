@@ -8,6 +8,7 @@ SELECT guests.*, bookings.*, bookings.guest_email AS email, ${guestDetailColumns
 FROM bookings
 LEFT JOIN guests ON bookings.guest_email = guests.email`;
 
+// Names and prices as they were when the guest ordered, not those of today's menu.
 export const fetchAllOrders = `
 SELECT
     o.order_id,
@@ -23,10 +24,10 @@ SELECT
     ${guestName("b", "g")} AS name,
     b.guest_email AS email,
     ${guestPhone("b", "g")} AS phone,
-    i.name AS item_name,
-    i.item_id AS item_id,
+    od.name AS item_name,
+    od.item_id AS item_id,
     od.qty AS qty,
-    i.price AS price
+    od.price AS price
 FROM
     orders o
 JOIN
@@ -34,9 +35,7 @@ JOIN
 LEFT JOIN
     guests g ON b.guest_email = g.email
 JOIN
-    order_details od ON o.order_id = od.order_id
-JOIN
-    items i ON od.item_id = i.item_id;
+    order_details od ON o.order_id = od.order_id;
 `;
 
 export const getAdmin = "Select * FROM admin where email=$1";
