@@ -26,7 +26,7 @@ const orderMail = nodemailer.createTransport({
 });
 
 // The name guests see as the sender. The address stays the mailbox's own.
-export const sender = (address: string | undefined) => ({ name: "Anchorage", address: address ?? "" });
+export const sender = (address: string | undefined) => ({ name: "CVKA Delhi", address: address ?? "" });
 
 // Staff fill in an address at chotahaathi.com when a guest has none.
 export const isRealEmail = (email: string | null | undefined): email is string =>
