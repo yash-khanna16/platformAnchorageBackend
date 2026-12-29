@@ -40,10 +40,12 @@ BEGIN
     ADD COLUMN IF NOT EXISTS invited_at timestamptz;
 
   -- The first day: everybody keeps their pages, and whoever has a delete password may go on
-  -- deleting. role and delete_password stay as they are for the version before this one.
+  -- deleting. Reports holds Analytics, which only superadmins could open until now.
+  -- role and delete_password stay as they are for the version before this one.
   UPDATE admin SET access = CASE
     WHEN lower(trim(email)) = ANY (owners) THEN '{full}'::text[]
-    ELSE '{bookings,meals,transport,orders,menu,reports}'::text[]
+    ELSE '{bookings,meals,transport,orders,menu}'::text[]
+      || CASE WHEN role = 'superadmin' THEN '{reports}'::text[] ELSE '{}'::text[] END
       || CASE WHEN coalesce(delete_password, '') = '' THEN '{}'::text[] ELSE '{delete}'::text[] END
   END;
   UPDATE admin SET last_seen = log.time

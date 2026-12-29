@@ -134,7 +134,7 @@ export async function sendPasswordLink(to: string, name: string, link: string, k
     to,
     subject: kind === "invitation" ? `Your login for ${host}` : `Choose a new password for ${host}`,
     html: page(
-      p(name ? `Hello ${esc(name.split(" ")[0])},` : "Hello,") +
+      p(name ? `Hello ${esc(name)},` : "Hello,") +
         p(words[0]) +
         button(link, "Choose a password", "#0B6BCB") +
         p(words[1]) +

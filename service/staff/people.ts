@@ -113,10 +113,10 @@ export async function sendNewLink(me: Staff, email: string) {
   if (email === me.email) return refused("yourself");
   const password = await noPassword();
   const person = await change(async (db) => {
+    await db.query("DELETE FROM staff_links WHERE email = $1", [email]);
     const { rows } = await db.query("UPDATE admin SET password = $2, session = $3, invited_at = now() WHERE email = $1 RETURNING *", [email, password, newSession()]);
     if (!rows[0]) return null;
     await log(db, me, "newlink", email, rows[0].name);
-    await db.query("DELETE FROM staff_links WHERE email = $1", [email]);
     return { ...(rows[0] as Staff), link: await makeLink(email, INVITATION, db) };
   });
   if (!person) return refused("gone");
