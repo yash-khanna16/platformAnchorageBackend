@@ -109,7 +109,13 @@ export type OfferLine = {
   add?: { id: string; name: string; qty: number }; // for the button "Add free"
 };
 
-export type Applied = { coupon_id: string; title: string; saving: number; discount: number };
+export type Applied = {
+  coupon_id: string;
+  title: string;
+  saving: number;
+  discount: number;
+  free: { id: string; qty: number }[]; // the dishes that cost nothing
+};
 
 // `onSale` says if a free dish can be added right now.
 export function applyOffers(offers: Offer[], lines: Line[], dishes: Dish[], onSale: (id: string) => boolean): { applied: Applied | null; lines: OfferLine[] } {
@@ -150,7 +156,14 @@ export function applyOffers(offers: Offer[], lines: Line[], dishes: Dish[], onSa
             return sum + (free ? (line.dish.final - line.dish.price) * Math.min(line.qty, free.qty) : 0);
           }, 0)
         : gstWithin(best.saving);
-    applied = { coupon_id: best.offer.coupon_id, title: best.offer.title, saving: best.saving, discount: best.saving - gst };
+    const free =
+      best.offer.type === "free_item"
+        ? best.offer.free.flatMap(({ item_id, qty }) => {
+            const line = lines.find((l) => l.dish.item_id === item_id);
+            return line ? [{ id: item_id, qty: Math.min(line.qty, qty) }] : [];
+          })
+        : [];
+    applied = { coupon_id: best.offer.coupon_id, title: best.offer.title, saving: best.saving, discount: best.saving - gst, free };
   }
 
   return {

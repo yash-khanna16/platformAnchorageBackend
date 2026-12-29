@@ -84,7 +84,7 @@ async function price(stay: Stay | null, kind: Kind, wanted: Wanted[], db: Db = p
     })),
     out,
     offers: offerLines,
-    offer: applied ? { id: applied.coupon_id, title: applied.title } : null,
+    offer: applied ? { id: applied.coupon_id, title: applied.title, free: applied.free } : null,
     sum,
     saving: applied?.saving ?? 0,
     total: sum - (applied?.saving ?? 0),
