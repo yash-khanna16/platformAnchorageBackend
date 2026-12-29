@@ -3,8 +3,8 @@
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { BadInput } from "../ordering/errors";
-import { isDay, nightsOf } from "./days";
-import { readHouse, RoomType } from "./house";
+import { isDay, nightsOf, tonight } from "./days";
+import { House, readHouse, RoomType } from "./house";
 
 // For one room and one night, before GST. A plan without a price is not sold.
 export type Plan = "room" | "breakfast";
@@ -82,7 +82,9 @@ export function checkSettings(value: any, roomTypes: RoomType[]): Omit<WebsiteSe
   const other = list(value.other).map((one) => {
     const name = nameOf(one?.type);
     if (!name) throw new BadInput("Please choose the room type for the other prices.");
-    return { ...readDays(one), type: one.type as string, prices: readPrices(one.prices, `${name} on these days`) };
+    const prices = readPrices(one.prices, `${name} on these days`);
+    if (prices.room === null && prices.breakfast === null) throw new BadInput(`Please enter the other price for ${name}, or remove the line.`);
+    return { ...readDays(one), type: one.type as string, prices };
   });
   for (const [index, one] of other.entries()) {
     const twice = other.slice(index + 1).some((two) => two.type === one.type && two.from <= one.to && two.to >= one.from);
@@ -91,22 +93,35 @@ export function checkSettings(value: any, roomTypes: RoomType[]): Omit<WebsiteSe
   return { types, other, closed: list(value.closed).map(readDays) };
 }
 
-export type ForStaff = WebsiteSettings & { saved: string | null; roomTypes: { id: string; name: string }[]; allRooms: string[] };
+const mostGuests = (types: RoomType[], limits: House["limits"]) => Math.max(1, ...types.map(({ takes }) => takes)) * limits.rooms;
 
-// `saved` says which version a page shows, see saveSettings.
-export async function readForStaff(): Promise<ForStaff> {
-  const [{ types }, { rows: kept }, { rows: rooms }] = await Promise.all([
+export type ForStaff = WebsiteSettings & {
+  saved: string | null; // which version a page shows, see saveSettings
+  roomTypes: { id: string; name: string }[];
+  allRooms: string[];
+  links: { website: string; guests: number; nights: number; daysAhead: number }; // what a link to a booking can hold
+};
+
+// Days that are over and rooms that are gone are left out. The next change forgets them for good.
+export async function readForStaff(now = Date.now()): Promise<ForStaff> {
+  const [{ types, website, times, limits }, { rows: kept }, { rows: rooms }] = await Promise.all([
     readHouse(),
     pool.query("SELECT value, modified_at::text AS saved FROM settings WHERE key = $1", [KEY]),
     pool.query("SELECT room FROM rooms WHERE active ORDER BY room"),
   ]);
   const settings: WebsiteSettings = kept[0]?.value ?? NOTHING;
+  const allRooms = rooms.map(({ room }: { room: string }) => room);
+  const ahead = ({ to }: Days) => to >= tonight(now, times);
+  const sells = ({ rooms, prices }: ForType) => ({ rooms: rooms.filter((room) => allRooms.includes(room)), prices });
   return {
     ...settings,
-    types: Object.fromEntries(types.map(({ id }) => [id, settingsOf(settings, id)])),
+    other: settings.other.filter(ahead),
+    closed: settings.closed.filter(ahead),
+    types: Object.fromEntries(types.map(({ id }) => [id, sells(settingsOf(settings, id))])),
     saved: kept[0]?.saved ?? null,
     roomTypes: types.map(({ id, name }) => ({ id, name })),
-    allRooms: rooms.map(({ room }: { room: string }) => room),
+    allRooms,
+    links: { website, guests: mostGuests(types, limits), nights: limits.nights, daysAhead: limits.daysAhead },
   };
 }
 

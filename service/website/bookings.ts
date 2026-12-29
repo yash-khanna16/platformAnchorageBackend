@@ -325,5 +325,5 @@ export async function listBookings(now = Date.now()) {
   const bookings = await readWhere(pool, "EXISTS (SELECT 1 FROM website_rooms x WHERE x.website_id = w.id AND x.check_out >= $1)", [lately], now);
   return bookings
     .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
-    .map(({ id, key, rooms, ...booking }) => ({ ...booking, rooms: rooms.map(({ room }) => room) }));
+    .map(({ id, key, rooms, ...booking }) => ({ ...booking, arrived: rooms.some(({ arrived }) => arrived), rooms: rooms.map(({ room }) => room) }));
 }
