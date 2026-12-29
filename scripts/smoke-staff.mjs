@@ -20,8 +20,10 @@ check("the address of the staff app is known, for links in emails", /^https:\/\/
 
 const logins = await readLogins();
 const full = logins.filter(({ access }) => access.includes("full"));
+const main = full.filter(({ access }) => access.includes("main"));
 const locked = logins.filter(({ access }) => access.length === 0);
 check(`everybody with a login can open something (${logins.length} logins, ${full.length} of them owners with full access)`, full.length > 0 && locked.length === 0, `${locked.length} can't open anything`);
+check("one owner is the main one, whom nobody can change or remove", main.length === 1, `there are ${main.length}`);
 
 for (const [who, token] of [["nobody", undefined], ["a guest", guestToken()], ["somebody without a login", tokenFor({ email: "release-check", role: "superadmin" })]]) {
   const res = await ask("/api/staff/me", token);

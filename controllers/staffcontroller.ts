@@ -6,13 +6,15 @@ import { Request, Response } from "express";
 import { BadInput } from "../service/ordering/errors";
 import { whyNotSent } from "../service/ordering/mail";
 import { choosePassword, isAging, isEmail, MIN_PASSWORD, plainEmail, sendForgottenLink, signIn, tokenFor, typedPassword, whoseLink } from "../service/staff/login";
-import { addPerson, changePerson, checkAccess, checkEmail, checkName, readPeople, removePerson, sendNewLink } from "../service/staff/people";
+import { refuse } from "../service/staff/access";
+import { addPerson, changePerson, checkAccess, checkEmail, checkName, NoLongerOwner, readPeople, removePerson, sendNewLink } from "../service/staff/people";
 
 const answer = (work: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try {
     res.status(200).send(await work(req, res));
   } catch (error) {
     if (error instanceof BadInput) return res.status(400).send({ message: error.message });
+    if (error instanceof NoLongerOwner) return refuse(res, "closed");
     console.error(`${req.method} ${req.baseUrl}${req.path} failed:`, error);
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
@@ -57,12 +59,12 @@ const whom = (req: Request) => {
 };
 
 export const people = answer((_req, res) => readPeople(res.locals.staff));
-export const add = answer((req, res) => addPerson(res.locals.staff, checkEmail(req.body?.email), checkName(req.body?.name), checkAccess(req.body?.access)));
+export const add = answer((req, res) => addPerson(res.locals.staff, checkEmail(req.body?.email), checkName(req.body?.name), checkAccess(req.body?.access, res.locals.staff)));
 export const edit = answer((req, res) => {
   const { name, access, was } = req.body ?? {};
   if (typeof was?.name !== "string" || !Array.isArray(was.access)) throw new BadInput("The person is missing.");
   const before = was.access.map(String);
-  return changePerson(res.locals.staff, whom(req), { name: checkName(name), access: checkAccess(access, before) }, { name: was.name, access: before });
+  return changePerson(res.locals.staff, whom(req), { name: checkName(name), access: checkAccess(access, res.locals.staff, before) }, { name: was.name, access: before });
 });
 export const newLink = answer((req, res) => sendNewLink(res.locals.staff, whom(req)));
 export const remove = answer((req, res) => removePerson(res.locals.staff, whom(req)));
