@@ -76,7 +76,7 @@ interface OrderData {
   room: string;
   created_at: string;
   status: string;
-  order_remarks: string;
+  remarks: string;
   name: string;
   email: string;
   phone: string;
@@ -134,7 +134,7 @@ export async function fetchAllGuests(): Promise<GuestData[]> {
           room: order.room,
           created_at: order.created_at,
           status: order.status,
-          remarks: order.order_remarks,
+          remarks: order.remarks,
           items: [], // Initialize an empty items array
           name: order.name,
           email: order.email,
@@ -244,7 +244,7 @@ export async function fetchRoomResv(roomNo: string): Promise<any[]> {
           room: order.room,
           created_at: order.created_at,
           status: order.status,
-          remarks: order.order_remarks,
+          remarks: order.remarks,
           items: [], // Initialize an empty items array
           name: order.name,
           email: order.email,
