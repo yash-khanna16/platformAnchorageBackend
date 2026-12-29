@@ -669,11 +669,11 @@ export async function updateOrderStatusService(orderid: string, status: string) 
 
 async function sendDeliveredEmail(orderid: string) {
   const order = await fetchOrder(orderid);
-  if (!order?.guest_email) return;
+  if (!order || !isRealEmail(order.guest_email)) return;
 
   const mailOptions = {
     from: sender(process.env.COS_EMAIL),
-    to: order.guest_email,
+    to: order.guest_email.trim(),
     subject: `Items Delivered - [Order #${order.order_id}]`,
     html: `
       <!DOCTYPE html>

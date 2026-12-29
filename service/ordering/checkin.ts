@@ -20,14 +20,15 @@ type Guest = { booking_id: string; name: string; rank: string; email: string; do
 type Refused = { ok: false; reason: "gone" };
 const GONE: Refused = { ok: false, reason: "gone" };
 
-// Everybody whose stay is on, or begins in the next six hours.
+// Everybody whose stay is on, or begins in the next six hours. Locked in an order that never
+// changes, so that people who finish at the same moment wait for each other and don't fail.
 async function guestsIn(room: string, db: Pick<PoolClient, "query"> = pool, lock = false): Promise<Guest[]> {
   const { rows } = await db.query(
     `SELECT s.booking_id, coalesce(${guestName("s", "g")}, '') AS name, coalesce(${guestRank("s", "g")}, '') AS rank,
        coalesce(s.guest_email, '') AS email, s.document_url
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email
      WHERE trim(s.room) = $1 AND s.checkout > now() AND s.checkin <= now() + interval '6 hours'
-     ORDER BY s.checkin, s.booking_id ${lock ? "FOR UPDATE OF s" : ""}`,
+     ORDER BY ${lock ? "s.booking_id FOR UPDATE OF s" : "s.checkin, s.booking_id"}`,
     [room.trim()]
   );
   return rows;
