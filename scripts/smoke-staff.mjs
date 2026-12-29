@@ -11,8 +11,12 @@ const check = (name, ok, detail) => {
   if (!ok) failed++;
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `  (${detail})`}`);
 };
-const ask = async (path, token) => {
-  const res = await fetch(base + path, { headers: token ? { token } : {}, signal: AbortSignal.timeout(20 * 1000) });
+const ask = async (path, token, body) => {
+  const res = await fetch(base + path, {
+    ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    headers: { "Content-Type": "application/json", ...(token ? { token } : {}) },
+    signal: AbortSignal.timeout(20 * 1000),
+  });
   return { status: res.status, why: res.headers.get("staff-access"), body: await res.json().catch(() => null) };
 };
 
@@ -43,6 +47,12 @@ const other = logins.find(({ access }) => access.includes("bookings"));
 if (other) {
   const [guests, people] = [await ask("/api/admin/searchAllGuest", tokenFor(other)), await ask("/api/staff/people", tokenFor(other))];
   check("somebody with selected pages opens those and nothing else", guests.status === 200 && people.status === 403, `got ${guests.status} and ${people.status}`);
+}
+
+const viewer = logins.find(({ access }) => access.includes("view"));
+if (viewer) {
+  const [people, adding] = [await ask("/api/staff/people", tokenFor(viewer)), await ask("/api/staff/add", tokenFor(viewer), {})];
+  check("somebody with View only sees everything and changes nothing", people.status === 200 && adding.why === "view-only", `got ${people.status} and ${adding.status}`);
 }
 
 console.log(failed ? `\n${failed} check(s) failed. Do not swap this container in.` : "\nAll good.");
