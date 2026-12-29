@@ -68,6 +68,7 @@ async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
   await db.query("DELETE FROM guests WHERE email = ANY($1)", [EMAILS]);
+  await db.query("DELETE FROM settings WHERE key = ANY($1)", [IDS.map((id) => `check_in_email:${id}`)]);
   const { rows: photos } = await db.query("SELECT name FROM checkin_photos WHERE booking_id = ANY($1)", [IDS]);
   for (const { name } of photos) {
     await storage.deleteObject({ Bucket, Key: name }).promise();
