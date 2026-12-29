@@ -13,14 +13,12 @@ CREATE TABLE IF NOT EXISTS website_bookings (
   cancelled_at timestamptz,
   type text NOT NULL,
   plan text NOT NULL,
-  guests integer NOT NULL,
   name text NOT NULL,
   phone text NOT NULL,
   email text NOT NULL,
   arrival text,
   company text, -- for a GST invoice
   gstin text,
-  prices jsonb NOT NULL, -- as agreed: one room, night by night, before GST
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS website_bookings_phone ON website_bookings (phone);
@@ -31,6 +29,8 @@ CREATE TABLE IF NOT EXISTS website_rooms (
   website_id uuid NOT NULL REFERENCES website_bookings (id),
   nr integer NOT NULL,
   room varchar NOT NULL,
+  guests integer NOT NULL,
+  prices jsonb NOT NULL, -- as agreed, night by night, before GST
   check_in date NOT NULL,
   check_out date NOT NULL,
   removed boolean NOT NULL DEFAULT false -- the desk deleted this room, the others are left

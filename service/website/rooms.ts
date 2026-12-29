@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
 import pool from "../../db";
 import { addDays, arrivals, clock, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
 import { House, readHouse, RoomType } from "./house";
-import { isClosed, Plan, priceOn, readSettings, settingsOf, WebsiteSettings } from "./settings";
+import { isClosed, Plan, priceOn, readSettings, settingsOf, takesOf, WebsiteSettings } from "./settings";
 
 type Taken = { checkin: Date; checkout: Date };
 export type Stock = { now: number; house: House; settings: WebsiteSettings; rooms: Record<string, { room: string; taken: Taken[] }[]> };
@@ -45,45 +45,53 @@ export type Quote = {
   net: number;
   tax: number;
   total: number;
-  each: number | null; // one room for one night, before tax. null if the nights differ
-  percent: number | null; // of tax. null if the nights differ
+  each: number | null; // one room for one night, before tax. null if they differ
+  percent: number | null; // of tax. null if they differ
 };
 
 const same = (numbers: number[]) => (numbers.every((number) => number === numbers[0]) ? numbers[0] : null);
 const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
 
-export function addUp(house: House, nights: number[], rooms: number): Quote {
-  const net = sum(nights) * rooms;
-  const tax = sum(nights.map((price) => taxOn(house, price))) * rooms;
-  return { net, tax, total: net + tax, each: same(nights), percent: same(nights.map((price) => percentFor(house, price))) };
+// `prices`: of every room for every night.
+export function addUp(house: House, prices: number[]): Quote {
+  const net = sum(prices);
+  const tax = sum(prices.map((price) => taxOn(house, price)));
+  return { net, tax, total: net + tax, each: same(prices), percent: same(prices.map((price) => percentFor(house, price))) };
 }
 
-// The price of one room, night by night. null if one of the nights has none.
-export function nightPrices(settings: WebsiteSettings, type: string, plan: Plan, from: string, to: string): Record<string, number> | null {
-  const prices: Record<string, number> = {};
-  for (const night of nightsOf(from, to)) {
-    const price = priceOn(settings, type, plan, night);
-    if (price === null) return null;
-    prices[night] = price;
+export type Stay = { from: string; to: string; guests: number; rooms: number };
+export type Part = { guests: number; prices: Record<string, number> }; // one room of a booking, night by night
+
+// Guests are spread evenly: five in two rooms are three and two. null if there is no price for it.
+export function divide(settings: WebsiteSettings, type: string, plan: Plan, { from, to, guests, rooms }: Stay): Part[] | null {
+  const parts: Part[] = [];
+  for (let nr = 0; nr < rooms; nr++) {
+    const part: Part = { guests: Math.floor(guests / rooms) + (nr < guests % rooms ? 1 : 0), prices: {} };
+    for (const night of nightsOf(from, to)) {
+      const price = priceOn(settings, type, plan, part.guests, night);
+      if (price === null) return null;
+      part.prices[night] = price;
+    }
+    parts.push(part);
   }
-  return prices;
+  return parts;
 }
+export const quoteFor = (house: House, parts: Part[]): Quote => addUp(house, parts.flatMap(({ prices }) => Object.values(prices)));
 
 // ---- What the website shows
 
-export type Stay = { from: string; to: string; guests: number; rooms: number };
-
 const roomsFor = ({ takes }: RoomType, { guests, rooms }: Stay) => Math.max(rooms, Math.ceil(guests / takes));
 
-const onSale = ({ house, settings, rooms }: Stock) =>
-  house.types.filter(({ id }) => rooms[id].length > 0 && Object.values(settingsOf(settings, id).prices).some((price) => price !== null));
+// The types with rooms and prices, for as many guests as there are prices.
+const onSale = ({ house, settings, rooms }: Stock): RoomType[] =>
+  house.types.map((type) => ({ ...type, takes: takesOf(settings, type) })).filter(({ id, takes }) => rooms[id].length > 0 && takes > 0);
 export const isOpen = (stock: Stock): boolean => stock.settings.open && onSale(stock).length > 0;
 
 function offer(stock: Stock, type: RoomType, stay: Stay) {
   const rooms = roomsFor(type, stay);
   const rate = (plan: Plan) => {
-    const prices = nightPrices(stock.settings, type.id, plan, stay.from, stay.to);
-    return prices && addUp(stock.house, Object.values(prices), rooms);
+    const parts = divide(stock.settings, type.id, plan, { ...stay, rooms });
+    return parts && quoteFor(stock.house, parts);
   };
   const free = freeRooms(stock, type.id, stay.from, stay.to).length;
   const most = stock.house.limits.rooms;
@@ -112,8 +120,8 @@ export function start(stock: Stock) {
     full: nights.filter((night) => !types.some(({ id }) => freeRooms(stock, id, night, addDays(night, 1)).length > 0)),
     types: types.map((type) => {
       const { room, breakfast } = settingsOf(settings, type.id).prices;
-      const night = (price: number | null) => (price === null ? null : addUp(house, [price], 1).total);
-      // One room for one night. On some of the coming days it may cost something else.
+      const night = (prices: number[]) => prices.slice(0, type.takes).map((price) => addUp(house, [price]).total);
+      // One room for one night, by the number of guests. On some of the coming days it may cost something else.
       return { ...type, night: { room: night(room), breakfast: night(breakfast) }, varies: settings.other.some(({ type: id, to }) => id === type.id && to >= first) };
     }),
   };

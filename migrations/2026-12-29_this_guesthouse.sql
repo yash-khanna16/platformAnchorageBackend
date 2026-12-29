@@ -1,6 +1,7 @@
--- The facts about this guesthouse for its website and the emails about bookings. Another guesthouse
--- with this software gets its own version of this file.
+-- The facts about this guesthouse for its website and the emails about bookings, and what the
+-- website sells. Another guesthouse with this software gets its own version of this file.
 -- Safe to run more than once: what is already there stays.
+BEGIN;
 INSERT INTO settings (key, value) VALUES ('house', '{
   "name": "Captain Vishal Khanna’s Anchorage",
   "sender": "CVKA Delhi",
@@ -9,9 +10,9 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "website": "https://platformanchorage.com",
   "times": { "checkIn": "12:00", "checkOut": "11:00", "nightEnds": "08:00" },
   "types": [
-    { "id": "basic", "name": "Basic", "facts": "Double bed, balcony", "takes": 2, "photos": ["basic-1", "basic-2", "basic-3"] },
-    { "id": "standard", "name": "Standard", "facts": "Double bed, seating", "takes": 2, "photos": ["standard-1", "standard-3", "bathroom-2", "standard-2"] },
-    { "id": "deluxe", "name": "Deluxe", "facts": "Double and single bed, 400 sq ft", "takes": 3, "photos": ["deluxe-1", "deluxe-2", "deluxe-3", "bathroom-1"] }
+    { "id": "basic", "name": "Basic", "facts": "Double bed or two single beds, balcony", "takes": 2, "beds": 2, "photos": ["basic-1", "basic-2", "basic-3"] },
+    { "id": "standard", "name": "Standard", "facts": "Double bed, seating", "takes": 4, "beds": 2, "photos": ["standard-1", "standard-3", "bathroom-2", "standard-2"] },
+    { "id": "deluxe", "name": "Deluxe", "facts": "Double bed, 400 sq ft", "takes": 4, "beds": 2, "photos": ["deluxe-1", "deluxe-2", "deluxe-3", "bathroom-1"] }
   ],
   "taxes": [{ "upTo": 7500, "percent": 5 }, { "percent": 18 }],
   "limits": { "rooms": 3, "nights": 30, "daysAhead": 180, "openBookings": 2 },
@@ -51,3 +52,26 @@ INSERT INTO settings (key, value) VALUES ('house', '{
     "software": true
   }
 }') ON CONFLICT (key) DO NOTHING;
+
+-- Which rooms, and what a night costs before GST for one guest, two guests and so on. Staff change
+-- it on the page "Website" in the portal. The website takes no bookings until they switch it on there.
+INSERT INTO settings (key, value) VALUES ('website', '{
+  "open": false,
+  "types": {
+    "basic": {
+      "rooms": ["403", "503", "603", "703"],
+      "prices": { "room": [2400, 2800], "breakfast": [2500, 3000] }
+    },
+    "standard": {
+      "rooms": ["401", "402", "501", "502", "601", "602", "701", "702"],
+      "prices": { "room": [2900, 3500, 4100, 4700], "breakfast": [3000, 3700, 4400, 5100] }
+    },
+    "deluxe": {
+      "rooms": ["106", "107", "108", "109", "110", "111", "112", "114", "301", "302", "303", "404", "504", "604", "704"],
+      "prices": { "room": [3900, 4800, 5700, 6600], "breakfast": [4000, 5000, 6000, 7000] }
+    }
+  },
+  "other": [],
+  "closed": []
+}') ON CONFLICT (key) DO NOTHING;
+COMMIT;

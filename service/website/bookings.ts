@@ -11,9 +11,9 @@ import { BadInput } from "../ordering/errors";
 import { noEmail } from "../ordering/mail";
 import { priorityQueue } from "../priorityqueue";
 import { addDays, count, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
-import { House, readHouse } from "./house";
+import { House, readHouse, whoSleeps } from "./house";
 import { planEmails } from "./outbox";
-import { addUp, freeRooms, isOpen, nightPrices, readStock, Stock } from "./rooms";
+import { addUp, divide, freeRooms, isOpen, Part, quoteFor, readStock, Stock } from "./rooms";
 import { Plan, priceOn, readSettings, WebsiteSettings } from "./settings";
 
 type Db = Pick<PoolClient, "query">;
@@ -21,7 +21,7 @@ type Db = Pick<PoolClient, "query">;
 // ---- Reading
 
 export type State = "confirmed" | "inside" | "over" | "cancelled";
-type Room = { booking_id: string; room: string; from: string; to: string; there: boolean; arrived: boolean; leaves: string | null };
+type Room = Part & { booking_id: string; room: string; from: string; to: string; there: boolean; arrived: boolean; leaves: string | null };
 export type Booking = {
   id: string;
   code: string;
@@ -49,7 +49,7 @@ const SELECT = `
   SELECT w.*, r.rooms
   FROM website_bookings w JOIN LATERAL (
     SELECT json_agg(json_build_object(
-      'booking_id', r.booking_id, 'room', r.room, 'from', r.check_in, 'to', r.check_out,
+      'booking_id', r.booking_id, 'room', r.room, 'guests', r.guests, 'prices', r.prices, 'from', r.check_in, 'to', r.check_out,
       'there', b.booking_id IS NOT NULL OR l.booking_id IS NOT NULL,
       'arrived', b.document_url IS NOT NULL,
       'leaves', coalesce(b.checkout, l.checkout)
@@ -68,18 +68,21 @@ function stateOf(cancelled: boolean, rooms: Room[], from: string, { house, now }
 }
 
 // The prices agreed when booking. Nights the desk added later cost what they cost now.
-function totalOf({ prices, type, plan }: { prices: Record<string, number>; type: string; plan: Plan }, rooms: Room[], { house, settings }: Facts): number {
-  const agreed = Object.values(prices);
-  const nights = rooms.flatMap(({ from, to }) => nightsOf(from, to));
-  return addUp(house, nights.map((night) => prices[night] ?? priceOn(settings, type, plan, night) ?? agreed[agreed.length - 1]), 1).total;
+function totalOf({ rooms, type, plan }: { rooms: Room[]; type: string; plan: Plan }, { house, settings }: Facts): number {
+  const nights = rooms.flatMap(({ guests, prices, from, to }) => {
+    const agreed = Object.values(prices);
+    return nightsOf(from, to).map((night) => prices[night] ?? priceOn(settings, type, plan, guests, night) ?? agreed[agreed.length - 1]);
+  });
+  return addUp(house, nights).total;
 }
 
-function toBooking({ prices, status, ...row }: any, facts: Facts): Booking {
+function toBooking({ status, ...row }: any, facts: Facts): Booking {
   const rooms: Room[] = row.rooms;
+  const guests = rooms.reduce((sum, room) => sum + room.guests, 0);
   const from = rooms.map((room) => room.from).sort()[0];
   const to = rooms.map((room) => room.to).sort().reverse()[0];
   const typeName = facts.house.types.find(({ id }) => id === row.type)?.name ?? row.type;
-  return { ...row, from, to, typeName, state: stateOf(status === "cancelled", rooms, from, facts), total: totalOf({ ...row, prices }, rooms, facts) };
+  return { ...row, guests, from, to, typeName, state: stateOf(status === "cancelled", rooms, from, facts), total: totalOf(row, facts) };
 }
 
 async function readWhere(db: Db, where: string, values: unknown[], now = Date.now()): Promise<Booking[]> {
@@ -136,10 +139,9 @@ async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booki
 
   const stock = await readStock(db, now);
   if (!isOpen(stock)) return { ok: false, reason: "closed" };
-  const prices = nightPrices(stock.settings, input.type, input.plan, input.from, input.to);
-  if (!prices || freeRooms(stock, input.type, input.from, input.to).length < input.rooms) return { ok: false, reason: "taken" };
-  const nights = Object.values(prices);
-  const quote = addUp(stock.house, nights, input.rooms);
+  const parts = divide(stock.settings, input.type, input.plan, input);
+  if (!parts || freeRooms(stock, input.type, input.from, input.to).length < input.rooms) return { ok: false, reason: "taken" };
+  const quote = quoteFor(stock.house, parts);
   if (quote.total !== input.expect) return { ok: false, reason: "price", quote };
   // Nothing is paid in advance, so one mobile number can't block room after room.
   const open = await readWhere(db, "w.phone = $1 AND w.status = 'confirmed'", [input.phone], now);
@@ -149,12 +151,11 @@ async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booki
   if (!rooms) return { ok: false, reason: "taken" };
   const code = await newCode(db);
   await db.query(
-    `INSERT INTO website_bookings (id, code, key, type, plan, guests, name, phone, email, arrival, company, gstin, prices)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.guests, input.name, input.phone, input.email,
-      input.arrival, input.company, input.gstin, JSON.stringify(prices)]
+    `INSERT INTO website_bookings (id, code, key, type, plan, name, phone, email, arrival, company, gstin)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.name, input.phone, input.email, input.arrival, input.company, input.gstin]
   );
-  await writeRows(db, input, code, rooms, addUp(stock.house, nights, 1).total, stock);
+  await writeRows(db, input, code, rooms.map((room, index) => ({ room, ...parts[index] })), stock);
   await planEmails(db, input.id, ["booked", "booked_desk"]);
   return { booking: (await readWhere(db, "w.id = $1", [input.id], now))[0], changed: true };
 }
@@ -217,22 +218,21 @@ async function newCode(db: Db): Promise<string> {
 }
 
 // What the desk sees. "Rs", because the printed check-in form has no rupee sign.
-async function writeRows(db: Db, input: NewBooking, code: string, rooms: string[], each: number, { house, now }: Stock) {
+async function writeRows(db: Db, input: NewBooking, code: string, rooms: (Part & { room: string })[], { house, now }: Stock) {
   const { checkin, checkout } = hoursOf(input.from, input.to, now, house.times);
-  for (const [index, room] of rooms.entries()) {
+  for (const [index, { room, guests, prices }] of rooms.entries()) {
     const booking_id = randomUUID();
-    const guests = Math.floor(input.guests / rooms.length) + (index < input.guests % rooms.length ? 1 : 0);
     const remarks = [
       `Website ${code}`,
       rooms.length > 1 && `room ${index + 1} of ${rooms.length}`,
-      count(guests, "guest"),
+      whoSleeps(house, input.type, [guests]),
       input.plan === "breakfast" && "breakfast included",
-      `collect Rs ${each.toLocaleString("en-IN")} for ${count(nightsBetween(input.from, input.to), "night")}`,
+      `collect Rs ${addUp(house, Object.values(prices)).total.toLocaleString("en-IN")} for ${count(nightsBetween(input.from, input.to), "night")}`,
     ];
     // Only the first room carries the email, or every email about the stay would come once per room.
     const email = index === 0 ? input.email : noEmail();
-    await db.query("INSERT INTO website_rooms (booking_id, website_id, nr, room, check_in, check_out) VALUES ($1, $2, $3, $4, $5, $6)", [
-      booking_id, input.id, index + 1, room, input.from, input.to,
+    await db.query("INSERT INTO website_rooms (booking_id, website_id, nr, room, guests, prices, check_in, check_out) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+      booking_id, input.id, index + 1, room, guests, JSON.stringify(prices), input.from, input.to,
     ]);
     await addBooking(
       {

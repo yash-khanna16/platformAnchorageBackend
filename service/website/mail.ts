@@ -3,7 +3,7 @@ import pool from "../../db";
 import { esc, isRealEmail, stayMail } from "../ordering/mail";
 import { Booking, readById } from "./bookings";
 import { clock, count, longDay, range } from "./days";
-import { House, readHouse } from "./house";
+import { House, readHouse, whoSleeps } from "./house";
 import { button, code, facts, Fact, foot, link, p, page, title } from "./letterpaper";
 import { Kind, sendDueEmails } from "./outbox";
 
@@ -16,7 +16,7 @@ const toBooking = ({ website }: House, { code, key }: Booking) => `${website}/bo
 const rupees = (amount: number) => `₹${amount.toLocaleString("en-IN")}`;
 const days = ({ from, to }: Booking) => range(from, to);
 const room = ({ typeName, rooms }: Booking) => (rooms.length > 1 ? count(rooms.length, `${typeName} room`) : `${typeName} room`);
-const people = ({ guests, plan }: Booking) => `${count(guests, "guest")}${plan === "breakfast" ? ", breakfast included" : ""}`;
+const people = ({ guests, plan }: Booking, who = count(guests, "guest")) => `${who}${plan === "breakfast" ? ", breakfast included" : ""}`;
 // "Asha" for Asha Rao. After a title or an initial the name stays whole: "Capt. Rao", "A. Rao".
 const TITLE = /^(.{1,3}|.+\.|miss|prof|capt|captain|major|colonel|commander|wing|shri)$/i;
 const greeted = (name: string) => {
@@ -83,7 +83,7 @@ const numbers = ({ rooms }: Booking) => rooms.map(({ room }) => room).join(" and
 const forDesk = (b: Booking, house: House) =>
   facts([
     { name: "Guest", value: esc(b.name), small: phoneLink(b.phone) },
-    { name: "Room", value: `${esc(numbers(b))}, ${b.typeName}`, small: people(b) },
+    { name: "Room", value: `${esc(numbers(b))}, ${b.typeName}`, small: people(b, whoSleeps(house, b.type, b.rooms.map(({ guests }) => guests))) },
     { name: "Check-in", value: longDay(b.from), small: b.arrival && `arrives ${esc(b.arrival)}` },
     { name: "Check-out", value: longDay(b.to) },
     { name: "GST invoice", value: b.company ? esc(b.company) : "No", small: esc(b.gstin) },

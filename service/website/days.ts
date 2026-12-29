@@ -66,4 +66,5 @@ export function arrivals({ checkIn }: Times): { id: string; text: string }[] {
   return [...parts, { id: "24", text: "After midnight" }];
 }
 
-export const count = (number: number, word: string): string => `${number} ${word}${number === 1 ? "" : "s"}`;
+// "1 night", "2 nights", "2 extra mattresses"
+export const count = (number: number, word: string): string => `${number} ${word}${number === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;

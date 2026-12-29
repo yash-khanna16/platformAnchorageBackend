@@ -2,13 +2,14 @@
 // guesthouse can run the same software: see migrations/2026-12-29_this_guesthouse.sql.
 import type { PoolClient } from "pg";
 import pool from "../../db";
-import type { Times } from "./days";
+import { count, Times } from "./days";
 
 export type RoomType = {
   id: string;
   name: string; // "Standard"
   facts: string; // "Double bed, seating"
-  takes: number; // guests
+  takes: number; // guests at most
+  beds?: number; // how many of them sleep in a bed, if the others get an extra mattress
   photos: string[];
 };
 
@@ -48,4 +49,12 @@ export async function readHouse(db: Pick<PoolClient, "query"> = pool): Promise<H
   const { rows } = await db.query("SELECT value FROM settings WHERE key = 'house'");
   if (!rows[0]) throw new Error("The facts about this guesthouse are missing. Run migrations/2026-12-29_this_guesthouse.sql.");
   return rows[0].value;
+}
+
+// For the desk: "3 guests, 1 extra mattress". `rooms`: how many guests sleep in each.
+export function whoSleeps({ types }: House, type: string, rooms: number[]): string {
+  const beds = types.find(({ id }) => id === type)?.beds ?? Infinity;
+  const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
+  const extra = sum(rooms.map((guests) => Math.max(0, guests - beds)));
+  return count(sum(rooms), "guest") + (extra > 0 ? `, ${count(extra, "extra mattress")}` : "");
 }
