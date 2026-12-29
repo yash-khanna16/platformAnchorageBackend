@@ -887,7 +887,8 @@ export async function getAuditLogs(auditData: { password: string; id: string; en
   try {
 
     const time = new Date();
-    const adminData = await fetchAdminByPassword(auditData.password);
+    // An empty password is nobody's, even if a login has none saved.
+    const adminData = auditData.password ? await fetchAdminByPassword(auditData.password) : [];
     if (adminData.length === 0) {
       throw new WrongPassword();
     }
