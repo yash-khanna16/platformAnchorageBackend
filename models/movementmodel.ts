@@ -10,6 +10,8 @@ import {
   fetchAllDriversQuery,
   fetchAvailableCarsQuery,
   fetchAvailableDriversQuery,
+  fetchCarTripsQuery,
+  fetchDriverTripsQuery,
   fetchMovementByBookingIdQuery,
   fetchMovementQuery,
   deleteMovementByBookingIdQueryFromPassengers,
@@ -226,6 +228,9 @@ export async function fetchAvailableDriversModel(pickup_time: string, return_tim
 export async function addCarModel(name: string, number: string) {
   try {
     const result = await pool.query(addCarQuery, [name, number]);
+    if (result.rowCount === 0) {
+      return { message: "A car with this number already exists.", exists: true };
+    }
     return { message: "Car added successfully!" };
   } catch (error) {
     throw error;
@@ -239,9 +244,20 @@ export async function deleteCarModel(number: string) {
     throw error;
   }
 }
+export async function fetchCarTripsModel(number: string) {
+  const result = await pool.query(fetchCarTripsQuery, [number]);
+  return result.rows[0];
+}
+export async function fetchDriverTripsModel(name: string) {
+  const result = await pool.query(fetchDriverTripsQuery, [name]);
+  return result.rows[0];
+}
 export async function addDriverModel(name: string, phone: string) {
   try {
     const result = await pool.query(addDriverQuery, [name, phone]);
+    if (result.rowCount === 0) {
+      return { message: "A driver with this name already exists.", exists: true };
+    }
     return { message: "Driver added successfully!" };
   } catch (error) {
     throw error;
