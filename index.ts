@@ -145,6 +145,7 @@ async function moveExpiredBookings() {
     console.log(`Moved ${movedPassengersResult.rowCount} passengers to passengers_logs table`);
   } catch (err) {
     console.error("Error moving expired bookings:", err);
+    reportFailure("Moving ended stays to the logs", err);
   }
 }
 
@@ -187,6 +188,7 @@ async function moveExpiredData() {
     console.log("Expired data moved to log tables");
   } catch (err) {
     console.error("Error moving expired data:", err);
+    reportFailure("Moving ended trips to the logs", err);
   }
 }
 const moveExpiredAuditLogs = async () => {
@@ -199,6 +201,7 @@ const moveExpiredAuditLogs = async () => {
     console.log(`Deleted ${result.rowCount} old audit log(s)`);
   } catch (error) {
     console.error("Error deleting old audit logs:", error);
+    reportFailure("Deleting old audit logs", error);
   }
 };
 
@@ -217,6 +220,26 @@ const transporter = nodemailer.createTransport({
     pass: process.env.NODEMAILER_PASSWORD,
   },
 });
+
+// A failed clean-up is emailed to the address in the server's settings. Without one it is only logged.
+function reportFailure(job: string, reason: unknown) {
+  const to = process.env.CLEANUP_ERROR_EMAIL;
+  if (!to || process.env.TRIAL) {
+    console.error(`${job} failed. No email sent${to ? "" : ", CLEANUP_ERROR_EMAIL is not set"}.`);
+    return;
+  }
+  transporter.sendMail(
+    {
+      from: process.env.NODE_MAIL_FROM_EMAIL,
+      to,
+      subject: "Platform Anchorage: a clean-up failed",
+      text: `${job} failed: ${reason}`,
+    },
+    (error) => {
+      if (error) console.error("Error sending the clean-up email:", error);
+    }
+  );
+}
 
 const BUCKET_NAME = process.env.AWS_BUCKET_NAME;
 
@@ -244,6 +267,7 @@ async function deleteExpiredBookingDocuments() {
     console.log("res: ", res.rows);
 
     let count = 0;
+    let failed = 0;
     for (const row of res.rows) {
       const { booking_id, document_url_back } = row;
       count++;
@@ -262,6 +286,7 @@ async function deleteExpiredBookingDocuments() {
           }
         } catch (s3Error) {
           console.error(`Failed to delete document for booking ID: ${booking_id} -`, s3Error);
+          failed++;
         }
       } else {
         console.log(`No document found for booking ID: ${booking_id}`);
@@ -305,63 +330,21 @@ async function deleteExpiredBookingDocuments() {
           }
         } catch (s3Error) {
           console.error(`Failed to delete document for booking ID: ${booking_id} -`, s3Error);
+          failed++;
         }
       } else {
         console.log(`No document found for booking ID: ${booking_id}`);
       }
     }
     console.log(`Successfully deleted ${count} documents`);
+    if (failed > 0) reportFailure("Deleting old ID photos", `${failed} could not be deleted, the server log says why.`);
   } catch (dbError) {
     console.error("Database query failed:", dbError);
-    try {
-      const mailOptions = {
-        from: process.env.NODE_MAIL_FROM_EMAIL,
-        to: 'deepanshupal2003@gmail.com',
-        subject: 'ERROR',
-        text: 'Error deleting expired booking documents: ' + dbError,
-      };
-      console.log(
-        `Sending Error Email`,
-      );
-      transporter.sendMail(mailOptions, (error, info) => {
-        if (error) {
-          console.log("Error sending email:", error);
-        } else {
-          console.log("Email sent!", "response: ", info.response);
-        }
-      });
-    } catch(error) {
-      console.log("Error sending email:", error);
-    }
-  }
-
-}
-
-try {
-  cron.schedule("0 12 * * *", deleteExpiredBookingDocuments);
-} catch (err) {
-  console.error("Error scheduling cron job:", err);
-  try {
-    const mailOptions = {
-      from: process.env.NODE_MAIL_FROM_EMAIL,
-      to: 'deepanshupal2003@gmail.com',
-      subject: 'ERROR',
-      text: 'Error deleting expired booking documents: ' + err,
-    };
-    console.log(
-      `Sending Error Email`,
-    );
-    transporter.sendMail(mailOptions, (error, info) => {
-      if (error) {
-        console.log("Error sending email:", error);
-      } else {
-        console.log("Email sent!", "response: ", info.response);
-      }
-    });
-  } catch(error) {
-    console.log("Error sending email:", error);
+    reportFailure("Deleting old ID photos", dbError);
   }
 }
+
+cron.schedule("0 12 * * *", deleteExpiredBookingDocuments);
 
 function deleteS3Object(bucket: string, key: string): Promise<void> {
   return new Promise((resolve, reject) => {
