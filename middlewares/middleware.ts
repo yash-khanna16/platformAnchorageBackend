@@ -44,6 +44,7 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
       "/fetchAllCouponsAdmin",
       "/getBookingDetailsForRoom",
       "/fetchOrderingSettings",
+      "/countLowRatings", // every open staff page asks once a minute
     ];
     // These write their own line, see askDeletePassword.
     const logsItself = ["/deleteBooking", "/deletePassengerFromMovement", "/deleteMovementFromMovementId"];
