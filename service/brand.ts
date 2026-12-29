@@ -23,6 +23,7 @@ export async function readCompanies(): Promise<Company[]> {
 }
 
 export async function readLogo(file: string): Promise<{ logo: Buffer; type: string } | undefined> {
+  if (!/^[0-9a-f]{32}$/.test(file)) return undefined;
   const { rows } = await pool.query("SELECT logo, logo_type AS type FROM companies WHERE shown AND md5(logo) = $1 LIMIT 1", [file]);
   return rows[0];
 }
