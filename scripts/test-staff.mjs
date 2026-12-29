@@ -7,7 +7,7 @@
 //   sudo docker exec platformAnchorageBackend node --experimental-fetch scripts/test-staff.mjs end
 import { tokenFor, withDatabase } from "./check-login.mjs";
 
-// For every tick something of the server that only shows. The last two are for the owners alone.
+// For every tick something of the server that only shows. The last one is for the owners alone.
 const DOORS = [
   ["bookings", "/api/admin/instantAvailableRooms"],
   ["meals", "/api/admin/fetchMealsByDate"],
@@ -15,7 +15,7 @@ const DOORS = [
   ["orders", "/api/admin/cos/fetchAllOrders"],
   ["menu", "/api/admin/cos/fetchAllCouponsAdmin"],
   ["reports", "/api/admin/countLowRatings"],
-  ["full", "/api/admin/fetchAuditLog"],
+  ["reports", "/api/admin/fetchAuditLog"],
   ["full", "/api/staff/people"],
 ];
 const [what, ticks = ""] = process.argv.slice(2);

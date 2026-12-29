@@ -6,9 +6,10 @@
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js order
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js end
 //
-// Between "start" and "look" both check in, "Own Phone" through the card's address and "Front Desk"
-// through the plain one. End within 35 minutes, or the email after check-in goes out.
+// Between "start" and "look" both check in on /checkin: "Own Phone" on a new phone, "Front Desk" on
+// one with five check-ins in 30 days. End within 35 minutes, or the email after check-in goes out.
 // "order" only before a test order of "Own Phone": the guest gets an address nobody is written to.
+// Both can also eat, once Manage Meals has a plate for them. The kitchen must not be told meanwhile.
 require("aws-sdk/lib/maintenance_mode_message").suppress = true;
 const AWS = require("aws-sdk");
 const https = require("https");
@@ -17,7 +18,8 @@ const { Client } = require("pg");
 const IDS = ["test-check-in-1", "test-check-in-2"];
 const EMAILS = ["own-phone@example.com", "front-desk@example.com"]; // the second one is typed at check-in
 
-const NOBODY = "own-phone@chotahaathi.com"; // what staff fill in when a guest has no email
+// What a stay has instead of an email. The second guest starts with one.
+const NOBODY = ["own-phone@chotahaathi.com", "front-desk@chotahaathi.com"];
 
 const { DB_USER: user, DB_PASSWORD: password, DB_HOST: host, DB_PORT: port, DB_DATABASE: database } = process.env;
 const db = new Client({ user, password, host, port: Number(port), database, ssl: { rejectUnauthorized: false } });
@@ -28,13 +30,15 @@ const storage = new AWS.S3({
   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
 });
 
+// Whole minutes, as the forms save them. Seconds in a check-out stand for a change of the room.
 async function start() {
   await db.query(
-    `INSERT INTO bookings (booking_id, room, guest_name, guest_email, checkin, checkout,
-       meal_veg, meal_non_veg, breakfast, remarks, additional_info)
-     SELECT id, 'TEST', name, email, now() - interval '1 minute', now() + interval '2 hours', 0, 0, 0, '', ''
+    `INSERT INTO bookings (booking_id, room, guest_name, guest_email, guest_phone, guest_company, guest_vessel,
+       guest_rank, guest_id_number, checkin, checkout, meal_veg, meal_non_veg, breakfast, remarks, additional_info)
+     SELECT id, 'TEST', name, email, '000000000' || right(id, 1), 'TEST', 'TEST', 'TEST', 'TEST',
+       date_trunc('minute', now()) - interval '1 minute', date_trunc('minute', now()) + interval '2 hours', 0, 0, 0, '', ''
      FROM unnest($1::text[], $2::text[], $3::text[]) AS stays (id, name, email)`,
-    [IDS, ["Own Phone", "Front Desk"], [EMAILS[0], ""]]
+    [IDS, ["Own Phone", "Front Desk"], [EMAILS[0], NOBODY[1]]]
   );
   console.log('Two made-up guests wait to check in to room TEST. Finish with "end".');
 }
@@ -66,6 +70,19 @@ async function look() {
     }
   }
   if (!rows.length) console.log("There is no test at the moment.");
+  const { rows: meals } = await db.query(
+    `SELECT b.guest_name, p.meal, p.veg, p.nonveg, to_char(k.came_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS came
+     FROM bookings b JOIN meals m USING (booking_id)
+     CROSS JOIN LATERAL (VALUES ('breakfast', m.breakfast_veg, m.breakfast_nonveg), ('lunch', m.lunch_veg, m.lunch_nonveg),
+       ('dinner', m.dinner_veg, m.dinner_nonveg)) AS p (meal, veg, nonveg)
+     LEFT JOIN meal_marks k ON k.booking_id = b.booking_id AND k.day = m.date AND k.meal = p.meal
+     WHERE b.booking_id = ANY($1) AND p.veg + p.nonveg > 0
+     ORDER BY b.booking_id, m.date, p.meal`,
+    [IDS]
+  );
+  for (const { guest_name, meal, veg, nonveg, came } of meals) {
+    console.log(`${guest_name}: ${meal}, ${veg} veg, ${nonveg} non-veg, ${came ? `came at ${came}` : "has not come"}`);
+  }
   const { rows: orders } = await db.query("SELECT order_id, status FROM orders WHERE booking_id = ANY($1) ORDER BY order_id", [IDS]);
   for (const { order_id, status } of orders) console.log(`Order ${order_id}: ${status}`);
   const { rows: ratings } = await db.query("SELECT rating FROM feedback WHERE booking_id = ANY($1)", [IDS]);
@@ -73,7 +90,7 @@ async function look() {
 }
 
 async function order() {
-  const { rowCount } = await db.query("UPDATE bookings SET guest_email = $1 WHERE booking_id = $2 AND document_url IS NOT NULL", [NOBODY, IDS[0]]);
+  const { rowCount } = await db.query("UPDATE bookings SET guest_email = $1 WHERE booking_id = $2 AND document_url IS NOT NULL", [NOBODY[0], IDS[0]]);
   if (!rowCount) throw new Error("Own Phone has not checked in yet.");
   console.log("Own Phone can order now, and gets no email about it.");
 }
@@ -81,13 +98,15 @@ async function order() {
 async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
+  for (const table of ["meals", "meal_marks", "meal_requests"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
+  await db.query("UPDATE meal_told SET plates = plates - $1::text[] WHERE plates ?| $1", [IDS]);
   const { rows } = await db.query("DELETE FROM orders WHERE booking_id = ANY($1) RETURNING order_id::text AS id", [IDS]);
   const orders = rows.map(({ id }) => id);
   await db.query("DELETE FROM order_details WHERE order_id::text = ANY($1)", [orders]);
-  const { rows: used } = await db.query("DELETE FROM coupon_usage WHERE order_id = ANY($1) OR user_email = $2 RETURNING usage_id", [orders, NOBODY]);
+  const { rows: used } = await db.query("DELETE FROM coupon_usage WHERE order_id = ANY($1) OR user_email = ANY($2) RETURNING usage_id", [orders, NOBODY]);
   await db.query("DELETE FROM coupon_usage_free_items WHERE usage_id = ANY($1)", [used.map(({ usage_id }) => usage_id)]);
   const ratings = (await db.query("DELETE FROM feedback WHERE booking_id = ANY($1)", [IDS])).rowCount;
-  await db.query("DELETE FROM guests WHERE email = ANY($1)", [[...EMAILS, NOBODY]]);
+  await db.query("DELETE FROM guests WHERE email = ANY($1)", [[...EMAILS, ...NOBODY]]);
   await db.query("DELETE FROM settings WHERE key = ANY($1)", [
     [...IDS.flatMap((id) => [`check_in_email:${id}`, `low_rating:stay:${id}`]), ...orders.map((id) => `low_rating:order:${id}`)],
   ]);

@@ -9,8 +9,8 @@
 // Essentials (towels, printing, cars) ignore all of this.
 import { Hours, OrderingSettings } from "./settings";
 
-const MINUTE = 60 * 1000;
-const DAY = 24 * 60 * MINUTE;
+export const MINUTE = 60 * 1000;
+export const DAY = 24 * 60 * MINUTE;
 const INDIA = 330 * MINUTE; // India has no summer time, so this never changes
 
 export type PhaseName = "stopped" | "buffet" | "open" | "night";
@@ -18,17 +18,19 @@ type Phase = { name: PhaseName; buffet?: string };
 
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 // Midnight in India of the day that holds `at`.
-const startOfDay = (at: number) => Math.floor((at + INDIA) / DAY) * DAY - INDIA;
+export const startOfDay = (at: number) => Math.floor((at + INDIA) / DAY) * DAY - INDIA;
+// "2026-12-29", the day in India.
+export const dayOf = (at: number) => new Date(at + INDIA).toISOString().slice(0, 10);
 const weekday = (dayStart: number) => new Date(dayStart + INDIA).getUTCDay(); // 0 is Sunday
 
 // The start and end on one day. An end before the start is on the next day.
-function span(hours: Hours, dayStart: number): [number, number] {
+export function span(hours: Hours, dayStart: number): [number, number] {
   const from = minutesOf(hours.from);
   const to = minutesOf(hours.to);
   return [dayStart + from * MINUTE, dayStart + (to > from ? to : to + 24 * 60) * MINUTE];
 }
 
-function served(days: string, dayStart: number): boolean {
+export function served(days: string, dayStart: number): boolean {
   const weekend = [0, 6].includes(weekday(dayStart));
   return days === "every day" || (days === "weekends" && weekend) || (days === "weekdays" && !weekend);
 }
@@ -59,11 +61,12 @@ function phaseAt(settings: OrderingSettings, at: number): Phase {
 const same = (a: Phase, b: Phase) => a.name === b.name && a.buffet === b.buffet;
 const orderable = (phase: Phase, dayAndNight: boolean) => phase.name === "open" || (phase.name === "night" && dayAndNight);
 
-export function clock(at: number): string {
+// "7 pm", or "7:00 pm" where the minutes always belong.
+export function clock(at: number, withMinutes = false): string {
   const time = new Date(at + INDIA);
   const hour = time.getUTCHours();
   const minute = time.getUTCMinutes();
-  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "am" : "pm"}`;
+  return `${hour % 12 || 12}${minute || withMinutes ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "am" : "pm"}`;
 }
 
 export type Now = {

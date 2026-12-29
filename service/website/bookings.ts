@@ -6,6 +6,8 @@ import { randomBytes, randomInt, randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
 import { addBooking, fetchBookingDetails, lockRoom } from "../../models/guestmodel";
+import { deleteMealsOfBooking } from "../../models/queries";
+import { tellStaffMealsChanged } from "../../socket";
 import { deleteMovementByBookingIdService } from "../movementservice";
 import { BadInput } from "../ordering/errors";
 import { noEmail } from "../ordering/mail";
@@ -123,6 +125,7 @@ export async function book(input: NewBooking, now = Date.now()): Promise<Found |
     const { booking_id } = done.booking.rooms[0];
     priorityQueue.removeById(booking_id);
     priorityQueue.enqueue((await fetchBookingDetails(booking_id))[0]);
+    tellStaffMealsChanged();
   }
   return { ok: true, booking: forGuest(done.booking) };
 }
@@ -304,7 +307,7 @@ async function cancel(id: string, by: "guest" | "desk"): Promise<Booking> {
     if (before.state === "cancelled" || before.state === "over" || (by === "guest" && before.state !== "confirmed")) return { booking: before, gone: [] };
 
     const gone = before.rooms.map(({ booking_id }) => booking_id);
-    await db.query("DELETE FROM meals WHERE booking_id = ANY($1)", [gone]);
+    for (const booking_id of gone) await db.query(deleteMealsOfBooking, [booking_id]);
     await db.query("DELETE FROM bookings WHERE booking_id = ANY($1)", [gone]);
     await db.query("UPDATE website_bookings SET status = 'cancelled', cancelled_by = $2, cancelled_at = now() WHERE id = $1", [id, by]);
     await planEmails(db, id, ["cancelled", "cancelled_desk"]);
@@ -315,6 +318,7 @@ async function cancel(id: string, by: "guest" | "desk"): Promise<Booking> {
     // A trip without its guest would only confuse the driver. The booking itself is gone either way.
     await deleteMovementByBookingIdService(booking_id).catch((error) => console.error("A trip of a cancelled stay is left:", error));
   }
+  if (gone.length > 0) tellStaffMealsChanged();
   return booking;
 }
 

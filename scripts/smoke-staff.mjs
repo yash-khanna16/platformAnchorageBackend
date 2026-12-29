@@ -20,8 +20,10 @@ check("the address of the staff app is known, for links in emails", /^https:\/\/
 
 const logins = await readLogins();
 const full = logins.filter(({ access }) => access.includes("full"));
+const main = full.filter(({ access }) => access.includes("main"));
 const locked = logins.filter(({ access }) => access.length === 0);
 check(`everybody with a login can open something (${logins.length} logins, ${full.length} of them owners with full access)`, full.length > 0 && locked.length === 0, `${locked.length} can't open anything`);
+check("one owner is the main one, whom nobody can change or remove", main.length === 1, `there are ${main.length}`);
 
 for (const [who, token] of [["nobody", undefined], ["a guest", guestToken()], ["somebody without a login", tokenFor({ email: "release-check", role: "superadmin" })]]) {
   const res = await ask("/api/staff/me", token);
@@ -31,6 +33,11 @@ for (const [n, owner] of full.entries()) {
   const people = await ask("/api/staff/people", tokenFor(owner));
   check(`owner ${n + 1} of ${full.length} is let in and sees the staff`, people.status === 200 && people.body?.length === logins.length, `got ${people.status}`);
 }
+
+const caretakers = await ask("/api/staff/caretakers", tokenFor(full[0]));
+check("the owners see the caretakers", Array.isArray(caretakers.body), `got ${caretakers.status}: has the database script run?`);
+const meals = await ask("/api/meals/today");
+check("the meal list opens only with a caretaker's link", meals.status === 401 && meals.why === "signed-out", `got ${meals.status}`);
 
 const other = logins.find(({ access }) => access.includes("bookings"));
 if (other) {

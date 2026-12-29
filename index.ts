@@ -5,15 +5,18 @@ import cors from "cors";
 import guestRoutes from "./routes/guestroutes";
 import { loginAdmin } from "./controllers/staffcontroller";
 import { restoreWelcomeEmails } from "./service/guestservice";
-import { gate, guestRules, orderRules, reportRules, tripRules, websiteRules } from "./service/staff/access";
+import { gate, guestRules, mealRules, orderRules, reportRules, tripRules, websiteRules } from "./service/staff/access";
 import { signedIn } from "./service/staff/login";
+import { caretakerOnly } from "./service/staff/caretakers";
 import analyticsroutes from "./routes/analyticroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
+import { caretakerMealRoutes, deskMealRoutes } from "./routes/mealroutes";
 import orderingroutes from "./routes/orderingroutes";
 import staffRoutes from "./routes/staffroutes";
 import { siteRoutes, websiteAdminRoutes } from "./routes/websiteroutes";
+import brandRoutes from "./routes/brandroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
 import { startSorryEmails } from "./service/ordering/lowratings";
@@ -69,12 +72,15 @@ app.get("/loginAdmin", loginAdmin);
 app.use("/api/staff", staffRoutes);
 app.use("/api/admin/cos", signedIn, gate(orderRules), cosAdminRoutes);
 app.use("/api/admin/website", signedIn, gate(websiteRules), websiteAdminRoutes);
+app.use("/api/admin/meals", signedIn, gate(mealRules), deskMealRoutes);
 app.use("/api/admin", signedIn, gate(guestRules), guestRoutes);
 app.use("/api/analytics", signedIn, gate(reportRules), analyticsroutes);
 app.use("/api/movement", signedIn, gate(tripRules), movementroutes);
+app.use("/api/meals", caretakerOnly, caretakerMealRoutes);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
 app.use("/api/site", siteRoutes);
+app.use("/api/brand", brandRoutes);
 
 // app.get("/test", (req:Request, res:Response)=>{
 //     pool.query("SELECT *FROM guests").then((results:any)=>{

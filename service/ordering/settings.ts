@@ -1,5 +1,6 @@
 // What staff can change about ordering without a release: the switch, the kitchen's hours,
-// the buffets, and if food is sold during them. All times are India time.
+// the buffets, and if food is sold during them. All times are India time. The snow is for the
+// look of the guest app and the staff app alike.
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { BadInput } from "./errors";
@@ -8,7 +9,7 @@ export const BUFFET_DAYS = ["every day", "weekdays", "weekends", "off"] as const
 export type BuffetDays = (typeof BUFFET_DAYS)[number];
 export type Hours = { from: string; to: string };
 export type Buffet = Hours & { name: string; days: BuffetDays };
-export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[]; during_buffets: boolean };
+export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[]; during_buffets: boolean; snow: boolean };
 
 export const DEFAULT_SETTINGS: OrderingSettings = {
   open: true,
@@ -19,6 +20,7 @@ export const DEFAULT_SETTINGS: OrderingSettings = {
     { name: "Dinner", from: "19:00", to: "22:00", days: "every day" },
   ],
   during_buffets: false,
+  snow: true,
 };
 
 const isTime = (value: unknown): value is string => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -41,7 +43,10 @@ export function checkSettings(value: any): OrderingSettings {
   // Missing in settings that were saved before this choice existed: then nothing is sold during a buffet.
   const during_buffets = value.during_buffets ?? false;
   if (typeof during_buffets !== "boolean") throw new BadInput("Please say if food is sold during a buffet.");
-  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets, during_buffets };
+  // Missing in the same way before December 2026 was over: it snows until somebody switches it off.
+  const snow = value.snow ?? true;
+  if (typeof snow !== "boolean") throw new BadInput("Please say if it snows.");
+  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets, during_buffets, snow };
 }
 
 export async function getOrderingSettings(db: Pick<PoolClient, "query"> = pool): Promise<OrderingSettings> {

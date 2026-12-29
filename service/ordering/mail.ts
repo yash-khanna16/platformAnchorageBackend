@@ -9,7 +9,7 @@ import { guestName } from "../../models/guestDetailsSql";
 
 dotenv.config();
 
-const APP = "https://orders.platformanchorage.com";
+export const APP = "https://orders.platformanchorage.com";
 const VIDEO = "https://youtu.be/Dx91cUGQwCo";
 const LOGO = "https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ";
 const DESK = "+91 8287340468";
@@ -33,6 +33,9 @@ export const sender = (address: string | undefined) => ({ name: "CVKA Delhi", ad
 export const noEmail = () => `${randomUUID()}@chotahaathi.com`;
 export const isRealEmail = (email: string | null | undefined): email is string =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email?.trim() ?? "") && !/@chotahaathi\.com$/i.test(email!.trim());
+
+// Why an email did not go out, for the log. The error itself also names the address.
+export const whyNotSent = (error: any) => [error?.code ?? error?.message, error?.responseCode].filter(Boolean).join(" ");
 
 export const esc = (text: unknown) =>
   String(text ?? "").replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[sign] as string));

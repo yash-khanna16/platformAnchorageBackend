@@ -104,7 +104,9 @@ export const fetchGuestAnyCase = "SELECT * FROM guests WHERE LOWER(TRIM(email)) 
 export const lockBookingQuery = "SELECT * FROM bookings WHERE booking_id = $1 FOR UPDATE";
 
 // After a room change: the meals before today were eaten during the time in the old room.
-export const leavePastMealsQuery = "UPDATE meals SET booking_id = $2 WHERE booking_id = $1 AND date < CURRENT_DATE";
+export const leavePastMealsQuery = `
+  WITH ticks AS (UPDATE meal_marks SET booking_id = $2 WHERE booking_id = $1 AND day < CURRENT_DATE)
+  UPDATE meals SET booking_id = $2 WHERE booking_id = $1 AND date < CURRENT_DATE`;
 
 // After a room change: food that is still on its way goes to the new room.
 export const moveOpenOrdersQuery = "UPDATE orders SET room = $2 WHERE booking_id = $1 AND status IN ('Placed', 'Accepted')";
@@ -113,7 +115,9 @@ export const fetchRooms = "Select * from rooms where active='true' ORDER BY room
 
 export const deleteBooking = "DELETE from bookings where booking_id=$1";
 
-export const deleteMealsOfBooking = "DELETE FROM meals WHERE booking_id = $1";
+export const deleteMealsOfBooking = `
+  WITH ticks AS (DELETE FROM meal_marks WHERE booking_id = $1), questions AS (DELETE FROM meal_requests WHERE booking_id = $1)
+  DELETE FROM meals WHERE booking_id = $1`;
 
 export const deleteGuestDetails = "DELETE from guests where email=$1";
 

@@ -44,7 +44,8 @@ import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
 import pool, { withTransaction } from "../db";
-import { tellStaffOrdersChanged } from "../socket";
+import { tellStaffMealsChanged, tellStaffOrdersChanged } from "../socket";
+import { bookingChanged } from "./meals/bookings";
 import { priorityQueue } from "./priorityqueue";
 import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 import { wholeMinute } from "./website/days";
@@ -196,6 +197,7 @@ export function addBookingData(bookingData: {
         await addBooking(booking, client);
       });
       priorityQueue.enqueue(booking);
+      tellStaffMealsChanged();
       resolve("Booking added suceessfull");
     } catch (error) {
       if (!(error instanceof BookingRefused)) console.log(error);
@@ -311,6 +313,7 @@ export async function editBookingData(bookingData: {
 
   if (!changedRooms) updateWelcomeEmail({ ...bookingData, booking_id: bookingData.bookingId }, previousEmail);
   if (ordersMoved) tellStaffOrdersChanged();
+  await bookingChanged(bookingData.bookingId);
 }
 
 export async function fetchAvailableRooms(checkData: {
@@ -504,6 +507,7 @@ export function deleteThisBooking(bookingId: string): Promise<any> {
       .then(async (results) => {
         try {
           priorityQueue.removeById(bookingId);
+          tellStaffMealsChanged();
           const data = await deleteMovementByBookingIdService(bookingId);
           resolve(data);
         } catch {

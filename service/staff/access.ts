@@ -1,8 +1,11 @@
 // Who may do what in the staff app.
 //
-// Somebody has some of the ticks below, or is an owner with full access. Every address of the server that belongs
-// to the staff app stands in one of the lists here, with the ticks that open it. An address in
-// no list is only for full access, so a new one stays closed until somebody adds it.
+// Somebody has some of the ticks below, or is an owner with full access. One owner is the main one:
+// only they can change or remove the other owners, and nobody can change or remove them.
+//
+// Every address of the server that belongs to the staff app stands in one of the lists here, with
+// the ticks that open it. An address in no list is only for full access, so a new one stays closed
+// until somebody adds it.
 import { NextFunction, Request, Response, Router } from "express";
 import { addAuditLogs } from "../guestservice";
 
@@ -11,11 +14,14 @@ export const TICKS = [...PAGES, "delete"] as const;
 export type Tick = (typeof TICKS)[number];
 
 export const isFull = (staff: { access: string[] }) => staff.access.includes("full");
+export const isMain = (staff: { access: string[] }) => staff.access.includes("main");
 export const may = (staff: { access: string[] }, tick: Tick) => isFull(staff) || staff.access.includes(tick);
 
-type Rule = { open: Tick[]; logged: boolean };
+// One of the ticks in `open` is enough. `also` is needed on top.
+type Rule = { open: Tick[]; also?: Tick; logged: boolean };
 const quiet = (...open: Tick[]): Rule => ({ open, logged: false });
 const logged = (...open: Tick[]): Rule => ({ open, logged: true }); // the audit log keeps who did it
+const deleting = (page: Tick): Rule => ({ open: [page], also: "delete", logged: false }); // writes its own line in the audit log, see askOwnPassword
 
 export const guestRules: Record<string, Rule> = {
   "/searchAllGuest": quiet("bookings", "transport", "menu"), // without bookings: fewer details, see guestDetailsFor
@@ -23,10 +29,12 @@ export const guestRules: Record<string, Rule> = {
   "/addGuests": logged("bookings"),
   "/addBooking": logged("bookings"),
   "/editBooking": logged("bookings"),
-  "/deleteBooking": quiet("delete"), // writes its own line in the audit log, see askOwnPassword
+  "/deleteBooking": deleting("bookings"),
   "/getAvailableRooms": quiet("bookings"),
   "/instantAvailableRooms": quiet("bookings"),
   "/getMigrationRooms": logged("bookings"),
+  "/addRoom": logged("bookings"),
+  "/deleteRoom": logged("bookings"),
   "/fetchMealsByBookingId": quiet("bookings"),
   "/fetchOccupancyByBooking": quiet("bookings"),
   "/fetchBookingLogs": quiet("bookings"),
@@ -37,8 +45,18 @@ export const guestRules: Record<string, Rule> = {
   "/fetchAllFeedback": logged("reports"),
   "/countLowRatings": quiet("reports"),
   "/followUpLowRating": logged("reports"),
-  "/getEmailTemplate": quiet(),
-  "/fetchAuditLog": quiet(),
+  "/fetchAuditLog": quiet("reports"),
+  "/getEmailTemplate": quiet("menu"),
+  "/editEmailTempalate": logged("menu"),
+};
+
+export const mealRules: Record<string, Rule> = {
+  "/fetchDay": quiet("meals"),
+  "/fetchNews": quiet("meals"),
+  "/plates": logged("meals"),
+  "/informed": logged("meals"),
+  "/came": logged("meals"),
+  "/answer": logged("meals"),
 };
 
 export const orderRules: Record<string, Rule> = {
@@ -74,8 +92,8 @@ export const tripRules: Record<string, Rule> = {
   "/deleteCar": logged("transport"),
   "/addDriver": logged("transport"),
   "/deleteDriver": logged("transport"),
-  "/deletePassengerFromMovement": quiet("delete"),
-  "/deleteMovementFromMovementId": quiet("delete"),
+  "/deletePassengerFromMovement": deleting("transport"),
+  "/deleteMovementFromMovementId": deleting("transport"),
   "/fetchMovementByBookingId": quiet("bookings"),
   "/fetchEachPassenger": quiet("bookings"),
 };
@@ -85,7 +103,7 @@ export const websiteRules: Record<string, Rule> = {
   "/fetchWebsiteSettings": quiet("bookings"),
   "/saveWebsiteSettings": logged("bookings"),
   "/switchWebsite": logged("bookings"),
-  "/cancelWebsiteBooking": quiet("delete"), // writes its own line, see askOwnPassword
+  "/cancelWebsiteBooking": deleting("bookings"),
 };
 
 export const reportRules: Record<string, Rule> = { "*": logged("reports") };
@@ -97,6 +115,11 @@ export const staffRules: Record<string, Rule> = {
   "/change": quiet(),
   "/newlink": quiet(),
   "/remove": quiet(),
+  "/caretakers": quiet(),
+  "/caretakers/add": quiet(),
+  "/caretakers/change": quiet(),
+  "/caretakers/newlink": quiet(),
+  "/caretakers/remove": quiet(),
 };
 
 // The staff app goes by the header. The status alone says too little: 401 also stands for
@@ -113,9 +136,10 @@ export function refuse(res: Response, why: keyof typeof REFUSALS) {
 // Goes in front of the routes that a list describes, after signedIn. Express compares the
 // address here just as it does for the route itself, so no way of writing it gets around this.
 export function gate(rules: Record<string, Rule>) {
-  const check = ({ open, logged }: Rule) => async (req: Request, res: Response, next: NextFunction) => {
+  const check = ({ open, also, logged }: Rule) => async (req: Request, res: Response, next: NextFunction) => {
     const { staff } = res.locals;
-    if (!isFull(staff) && !open.some((tick) => may(staff, tick))) return refuse(res, "closed");
+    const isOpen = open.some((tick) => may(staff, tick)) && (!also || may(staff, also));
+    if (!isOpen && !isFull(staff)) return refuse(res, "closed");
     try {
       if (logged) await addAuditLogs({ user: staff.email, endpoint: req.originalUrl });
     } catch {
