@@ -247,7 +247,6 @@ async function deleteExpiredBookingDocuments() {
   try {
     // Calculate the date 15 days ago from today
     const fifteenDaysAgo = dayjs().subtract(15, "day").toDate();
-    console.log("fifteenDaysAgo: ", fifteenDaysAgo);
 
     // SQL query to get expired bookings older than 15 days
     console.log("Deleting expired documents...");
@@ -264,8 +263,6 @@ async function deleteExpiredBookingDocuments() {
       [fifteenDaysAgo]
     );
 
-    console.log("res: ", res.rows);
-
     let count = 0;
     let failed = 0;
     for (const row of res.rows) {
@@ -278,21 +275,17 @@ async function deleteExpiredBookingDocuments() {
 
         try {
           if (BUCKET_NAME) {
-            console.log("S3 key: ", s3Key)
             await deleteS3Object(BUCKET_NAME, s3Key);
-            console.log(`Successfully deleted document: ${s3Key} for booking ID: ${booking_id}`);
             await pool.query(`UPDATE public.bookings SET document_url_back = NULL WHERE booking_id = $1`, [booking_id]);
             await pool.query(`UPDATE public.logs SET document_url_back = NULL WHERE booking_id = $1`, [booking_id]);
           }
         } catch (s3Error) {
-          console.error(`Failed to delete document for booking ID: ${booking_id} -`, s3Error);
+          console.error("An old ID photo could not be deleted:", s3Error);
           failed++;
         }
-      } else {
-        console.log(`No document found for booking ID: ${booking_id}`);
       }
     }
-    console.log(`Successfully deleted ${count} documents`);
+    console.log(`Old ID photos, back: ${count} due, ${failed} failed`);
 
     // SQL query to get expired bookings older than 15 days
     console.log("Deleting expired documents...");
@@ -309,9 +302,8 @@ async function deleteExpiredBookingDocuments() {
       [fifteenDaysAgo]
     );
 
-    console.log("res: ", res2.rows);
-
     count = 0;
+    const backFailed = failed;
     for (const row of res2.rows) {
       const { booking_id, document_url } = row;
       count++;
@@ -322,21 +314,17 @@ async function deleteExpiredBookingDocuments() {
 
         try {
           if (BUCKET_NAME) {
-            console.log("S3 key: ", s3Key)
             await deleteS3Object(BUCKET_NAME, s3Key);
-            console.log(`Successfully deleted document: ${s3Key} for booking ID: ${booking_id}`);
             await pool.query(`UPDATE public.bookings SET document_url = NULL WHERE booking_id = $1`, [booking_id]);
             await pool.query(`UPDATE public.logs SET document_url = NULL WHERE booking_id = $1`, [booking_id]);
           }
         } catch (s3Error) {
-          console.error(`Failed to delete document for booking ID: ${booking_id} -`, s3Error);
+          console.error("An old ID photo could not be deleted:", s3Error);
           failed++;
         }
-      } else {
-        console.log(`No document found for booking ID: ${booking_id}`);
       }
     }
-    console.log(`Successfully deleted ${count} documents`);
+    console.log(`Old ID photos, front: ${count} due, ${failed - backFailed} failed`);
     if (failed > 0) reportFailure("Deleting old ID photos", `${failed} could not be deleted, the server log says why.`);
   } catch (dbError) {
     console.error("Database query failed:", dbError);
