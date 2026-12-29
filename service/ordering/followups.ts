@@ -5,7 +5,9 @@ import { guestName } from "../../models/guestDetailsSql";
 import { firstName, Stay } from "./guest";
 import { isRealEmail, sendCheckInEmail, sendThankYouEmail } from "./mail";
 import { readDishes } from "./menu";
+import { readClock } from "./hours";
 import { readOffers } from "./offers";
+import { getOrderingSettings } from "./settings";
 import { priorityQueue } from "../priorityqueue";
 
 const MINUTE = 60 * 1000;
@@ -30,7 +32,9 @@ export function planCheckInEmail(booking_id: string) {
 }
 
 // Marked before it is sent: a crash can skip a guest, but nobody gets it twice.
+// During a buffet nothing can be ordered, so the email waits until it ends.
 export async function sendDueCheckInEmails(): Promise<number> {
+  if (readClock(await getOrderingSettings()).phase === "buffet") return 0;
   const { rows } = await pool.query(
     `UPDATE settings SET value = value || '{"done": true}', modified_at = now()
      WHERE starts_with(key, 'check_in_email:') AND NOT value ? 'done' AND (value->>'due')::timestamptz <= now()

@@ -43,7 +43,7 @@ import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType
 import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
-import { isRealEmail, sender, sendOrderEmail } from "./ordering/mail";
+import { isRealEmail, sendCancellationEmail, sender, sendOrderEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
@@ -543,60 +543,13 @@ export async function deleteOrderService(orderId: string, reason: string, reject
       const details = await fetchAllOrdersService();
 
       // Placeholder addresses belong to nobody.
-      if (reject && isRealEmail(orderDetails[0].guest_email)) {
-        const mailOptions = {
-          from: sender(process.env.COS_EMAIL),
-          to: orderDetails[0].guest_email,
-          subject: `Items Cancellation - [Order #${orderDetails[0].order_id}]`,
-          html: `
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>Items Update</title>
-            </head>
-            <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-                <table width="100%" cellpadding="0" cellspacing="0" border="0">
-                    <tr>
-                        <td align="center" style="padding: 20px;">
-                            <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
-                                <tr>
-                                    <td style="padding: 20px; text-align: center;">
-                                        <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
-                                        <h1 style="margin: 0; color: #333;">Item Cancellation</h1>
-                                        <p style="margin: 10px 0 20px; color: #777;">Order #${orderDetails[0].order_id}</p>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="padding: 20px;">
-                                        <p style="margin: 10px 0; color: #555;">Dear ${orderDetails[0].guest_name},</p>
-                                        <p style="margin: 10px 0; color: #555;">We regret to inform you that we are unable to process your order at this time</p>
-                                        <p style="margin: 10px 0; color: #555;">We apologize for any inconvenience this may cause. Please feel free to reach out to us if you have any questions or need further assistance.</p>
-                                        <p style="margin: 10px 0; color: #555;">You can contact us at  <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a>.</p>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
-                                        <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                    </td>
-                                </tr>
-                            </table>
-                        </td>
-                    </tr>
-                </table>
-            </body>
-            </html>
-          `,
-        };
-
-        transporterCOS.sendMail(mailOptions, (error, info) => {
-          if (error) {
-            console.log("Error sending email:", error);
-          } else {
-            console.log("Rejection email sent to:", orderDetails[0].guest_email, "response:", info.response);
-          }
-        });
+      const first = orderDetails[0];
+      if (reject && isRealEmail(first.guest_email)) {
+        sendCancellationEmail(first.guest_email.trim(), first.guest_name, String(first.room).trim(), {
+          id: String(first.order_id),
+          essentials: orderDetails.every((item: any) => item.category?.trim().toLowerCase() === "essentials"),
+          offer: Number(first.discount) > 0,
+        }).catch((error: unknown) => console.error(`The cancellation email for order ${first.order_id} failed:`, error));
       }
 
       resolve({ details: details });

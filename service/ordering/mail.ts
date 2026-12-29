@@ -86,6 +86,24 @@ export async function sendCheckInEmail(to: string, name: string, room: string, d
   });
 }
 
+// After staff rejected an order. The same words as on the guest's order page.
+export async function sendCancellationEmail(to: string, name: string, room: string, order: { id: string; essentials: boolean; offer: boolean }) {
+  const path = order.essentials ? "/essentials" : "/home";
+  await orderMail.sendMail({
+    from: sender(process.env.COS_EMAIL),
+    to,
+    subject: `Your order #${order.id} was cancelled`,
+    html: page(
+      p(`Dear ${esc(name || "Guest")},`) +
+        p(`${order.essentials ? "The front desk can't do" : "The kitchen can't make"} your order <b>#${esc(order.id)}</b> now. It is cancelled, so there is <b>nothing to pay</b>.`) +
+        (order.offer ? p("You can use your offer again on your next order.") : "") +
+        button(tagged(path, { room }, "cancellation_email"), order.essentials ? "See the essentials" : "See the menu") +
+        p(`For any question, please call the front desk: ${link(`tel:${DESK.replace(" ", "")}`, DESK)}.`) +
+        p("Team Anchorage")
+    ),
+  });
+}
+
 export async function sendThankYouEmail(to: string, booking_id: string) {
   await stayMail.sendMail({
     from: sender(process.env.NODE_MAIL_FROM_EMAIL),
