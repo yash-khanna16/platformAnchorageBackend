@@ -9,6 +9,7 @@
 // through the plain one. End within 35 minutes, or the email after check-in goes out.
 require("aws-sdk/lib/maintenance_mode_message").suppress = true;
 const AWS = require("aws-sdk");
+const https = require("https");
 const { Client } = require("pg");
 
 const IDS = ["test-check-in-1", "test-check-in-2"];
@@ -48,11 +49,16 @@ async function look() {
     }
     console.log(`${guest_name}: checked in at ${arrived}, ${guest_email}`);
     for (const address of photos) {
-      const file = storage.headObject({ Bucket, Key: new URL(address).pathname.slice(1) }).promise();
+      const { host, pathname } = new URL(address);
+      const file = storage.headObject({ Bucket, Key: pathname.slice(1) }).promise();
       console.log(await file.then(
         ({ ContentType, ContentLength }) => `  photo saved: ${ContentType}, ${Math.round(ContentLength / 1024)} KB`,
         ({ code }) => `  PHOTO MISSING: ${code}`
       ));
+      const stranger = await new Promise((done) => {
+        https.request({ method: "HEAD", host, path: pathname }, (answer) => done(answer.statusCode)).on("error", (error) => done(error.code)).end();
+      });
+      console.log(stranger === 403 ? "  closed to strangers" : `  A STRANGER GETS: ${stranger}`);
     }
   }
   if (!rows.length) console.log("There is no test at the moment.");
