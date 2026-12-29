@@ -1,6 +1,10 @@
-// For the checks in this folder: a staff login for two minutes, for somebody who really has one.
-// Nothing is changed. Run it where the backend's settings are.
+// For the checks of a release: a staff login for two minutes, for somebody who really has one.
+// It does not count as if that person had been here. Run it where the backend's settings are.
+//
+// By itself it prints one with full access. The staff app's scripts/deploy.sh asks for it:
+//   sudo docker exec platformAnchorageBackend node scripts/check-login.mjs
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const jwt = require("jsonwebtoken");
 const { Client } = require("pg");
@@ -17,5 +21,11 @@ export async function readLogins() {
   }
 }
 
-export const tokenFor = ({ email, role, session }) => jwt.sign({ email, role, ...(session ? { session } : {}) }, secret, { expiresIn: "2m" });
+export const tokenFor = ({ email, role, session }) =>
+  jwt.sign({ email, role, check: true, ...(session ? { session } : {}) }, secret, { expiresIn: "2m" });
 export const guestToken = () => jwt.sign({ guest: "release-check" }, secret, { expiresIn: "2m" });
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const owner = (await readLogins()).find(({ access }) => access.includes("full"));
+  if (owner) console.log(tokenFor(owner));
+}

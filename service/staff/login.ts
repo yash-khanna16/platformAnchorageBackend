@@ -44,7 +44,7 @@ const RENEW_AFTER = DAY;
 // all others when their owner uses the staff app. After it, this line and its use can go.
 const OLD_TOKENS_END = Date.parse("2027-02-01T00:00:00+05:30");
 
-type Token = { email: string; role: string; session?: string; iat: number; exp?: number };
+type Token = { email: string; role: string; session?: string; check?: boolean; iat: number; exp?: number };
 
 // The role is only for versions of the staff app and the server from before December 2026.
 export const tokenFor = ({ email, role, session }: Staff) =>
@@ -73,7 +73,7 @@ export async function whoIs(token: unknown): Promise<Staff | null> {
   const { rows } = await pool.query("SELECT * FROM admin WHERE email = $1", [read.email]);
   const staff: Staff | undefined = rows[0];
   if (!staff || staff.session !== (read.session ?? null)) return null;
-  noteSeen(staff);
+  if (!read.check) noteSeen(staff); // the checks of a release are not the person
   return staff;
 }
 

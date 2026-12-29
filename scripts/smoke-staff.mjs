@@ -32,9 +32,8 @@ if (full[0]) {
   check("full access sees the staff", people.status === 200 && people.body?.length === logins.length, `got ${people.status}`);
 }
 
-// Only beside the live server: on the live one this would count as if the person had been here.
 const other = logins.find(({ access }) => access.includes("bookings"));
-if (process.env.TRIAL && other) {
+if (other) {
   const [guests, people] = [await ask("/api/admin/searchAllGuest", tokenFor(other)), await ask("/api/staff/people", tokenFor(other))];
   check("somebody with selected pages opens those and nothing else", guests.status === 200 && people.status === 403, `got ${guests.status} and ${people.status}`);
 }
