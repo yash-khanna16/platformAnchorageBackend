@@ -21,6 +21,7 @@ import {
   editGuestData,
   fetchUpcoming,
   fetchBookingByBookingId,
+  fetchBookingsFrom,
   updateMealsModel,
   fetchMealsByDateModel,
   fetchMealsByBookingIdModel,
@@ -302,10 +303,12 @@ export function editBookingData(bookingData: {
       bookingData.checkin = new Date(bookingData.checkin);
       bookingData.checkout = new Date(bookingData.checkout);
       const guestData = await fetchBookingByBookingId(bookingData.bookingId);
+      const editedBooking = { ...bookingData, booking_id: bookingData.bookingId };
       if (bookingData.room !== guestData.rows[0].room) {
         const currentTime = new Date();
         if (currentTime < bookingData.checkin) {
           await editGuestData(bookingData, bookingData.room);
+          updateWelcomeEmail(editedBooking, guestData.rows[0].guest_email);
         }
         else {
           // The seconds in this check-out tell the bookings charts that the guest only changed rooms (see models/staysSql.ts).
@@ -343,25 +346,7 @@ export function editBookingData(bookingData: {
         });
         if (overBooking === 0) {
           await editGuestData(bookingData, bookingData.room);
-          const queueBooking = {
-            checkin: bookingData.checkin,
-            checkout: bookingData.checkout,
-            email: bookingData.email,
-            meal_veg: bookingData.meal_veg,
-            meal_non_veg: bookingData.meal_non_veg,
-            remarks: bookingData.remarks,
-            additional: bookingData.additional,
-            room: bookingData.room,
-            name: bookingData.name,
-            phone: bookingData.phone,
-            company: bookingData.company,
-            vessel: bookingData.vessel,
-            rank: bookingData.rank,
-            breakfast: bookingData.breakfast,
-            booking_id: bookingData.bookingId,
-          };
-          priorityQueue.removeById(bookingData.bookingId);
-          priorityQueue.enqueue(queueBooking);
+          updateWelcomeEmail(editedBooking, guestData.rows[0].guest_email);
           resolve("Details Updated");
           return;
         }
@@ -606,7 +591,32 @@ export async function getThisRoom(checkData: {
   }
 }
 
+// Guests get one welcome email, this long before they check in.
+const WELCOME_EMAIL_LEAD = 2 * 60 * 60 * 1000;
+
 monitorQueue();
+
+// Keeps the waiting email in step with an edited booking. Once it has gone out, an edit
+// must not send it again, unless the email address itself was filled in or corrected.
+function updateWelcomeEmail(booking: BookingData, previousEmail: string | null) {
+  const wasWaiting = priorityQueue.removeById(booking.booking_id) !== undefined;
+  const notDueYet = booking.checkin.getTime() > Date.now() + WELCOME_EMAIL_LEAD;
+  const newAddress = booking.email.trim().toLowerCase() !== (previousEmail ?? "").trim().toLowerCase();
+  if (wasWaiting || notDueYet || newAddress) {
+    priorityQueue.enqueue(booking);
+  }
+}
+
+// The waiting emails are only kept in memory, so they are read from the bookings again
+// when the server starts.
+export async function restoreWelcomeEmails() {
+  const bookings: BookingData[] = await fetchBookingsFrom(new Date(Date.now() + WELCOME_EMAIL_LEAD));
+  const waiting = new Set(priorityQueue.getAllEntries().map((booking) => booking.booking_id));
+  bookings
+    .filter((booking) => !waiting.has(booking.booking_id))
+    .forEach((booking) => priorityQueue.enqueue(booking));
+  console.log(`${bookings.length} welcome emails are waiting`);
+}
 
 export async function triggerBooking(booking: BookingData) {
   if (!booking.email.includes("@chotahaathi.com")) {
@@ -641,12 +651,12 @@ function monitorQueue() {
     if (!priorityQueue.isEmpty()) {
       const topBooking = priorityQueue.peek();
       if (topBooking) {
-        const currentTime = new Date();
-        const newTime = new Date(currentTime);
-        newTime.setHours(newTime.getHours() + 2);
-        if (newTime >= topBooking.checkin) {
-          triggerBooking(topBooking);
+        if (Date.now() + WELCOME_EMAIL_LEAD >= topBooking.checkin.getTime()) {
           priorityQueue.dequeue();
+          // Nobody is welcomed to a stay that is already over, such as one entered afterwards.
+          if (topBooking.checkout.getTime() > Date.now()) {
+            triggerBooking(topBooking);
+          }
         }
       }
     }

@@ -121,7 +121,7 @@ echo "        OK."
 # ---- 3. Test it beside the live version --------------------------------------
 say "3 of 4  Testing the new version. The live one is still serving everyone..."
 "${D[@]}" rm -f "$TRIAL" >/dev/null 2>&1
-"${D[@]}" run -d --name "$TRIAL" --env-file "$SETTINGS" "$IMAGE" >/dev/null || give_up "the new version did not start."
+"${D[@]}" run -d --name "$TRIAL" --env-file "$SETTINGS" -e TRIAL=1 "$IMAGE" >/dev/null || give_up "the new version did not start."
 is_up "$TRIAL" || { "${D[@]}" logs --tail 15 "$TRIAL"; give_up "the new version did not answer."; }
 passes_checks "$TRIAL" || give_up "the new version did not pass its checks."
 "${D[@]}" rm -f "$TRIAL" >/dev/null
