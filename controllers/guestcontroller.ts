@@ -26,6 +26,7 @@ import {
   fetchAllFeedbackService,
   fetchMigrationRooms,
   fetchAllRoomsService,
+  BookingRefused,
 } from "../service/guestservice";
 
 export const getAllGuests = (req: Request, res: Response): void => {
@@ -72,10 +73,10 @@ export const loginAdmin = (req: Request, res: Response): void => {
       })
       .catch((error) => {
         console.log(error);
-        if (error === "Admin not found") {
-          res.status(401).send({ message: "Email ID Not found" });
-        } else if ((error = "Incorrect password")) res.status(402).send({ message: error });
-        else {
+        // The same words for both, so that nobody can find out who has a login.
+        if (error === "Admin not found" || error === "Incorrect password") {
+          res.status(401).send({ message: "Wrong email or password" });
+        } else {
           res.status(500).send({ message: "internal server error" });
         }
       });
@@ -130,10 +131,8 @@ export const addBooking = (req: Request, res: Response): void => {
         res.status(200).send({ message: results });
       })
       .catch((error) => {
-        if (error === "room unavailable") {
-          res
-            .status(401)
-            .send({ message: "This room is already booked for the given period of time" });
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
         } else {
           res.status(500).send({ message: "internal server error" });
         }
@@ -153,11 +152,10 @@ export const editBooking = (req: Request, res: Response): void => {
         res.status(200).send({ message: "Edited Successfully!" });
       })
       .catch((error) => {
-        if (error === "room is booked for the given range can't change the checkout date") {
-          res.status(401).send({ message: "Room not available for the given checkout" });
-        } else if (error === "Error changing the guest details") {
-          res.status(402).send({ message: error });
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
         } else {
+          console.log(error);
           res.status(500).send({ message: "internal server error" });
         }
       });
@@ -254,7 +252,12 @@ export const addRoom = (req: Request, res: Response): void => {
         res.status(200).send({ message: "Room added successfully" });
       })
       .catch((error) => {
-        res.status(500).send("internal server error");
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
+          return;
+        }
+        console.log(error);
+        res.status(500).send({ message: "internal server error" });
       });
   } catch (error) {
     res.status(400).send({ message: "There is some error encountered!" });

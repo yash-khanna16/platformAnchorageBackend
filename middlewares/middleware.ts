@@ -3,7 +3,7 @@ import { NextFunction, Request, Response } from "express";
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import { decode } from "punycode";
-import { addAuditLogs, getAuditLogs } from "../service/guestservice";
+import { addAuditLogs, getAuditLogs, WrongPassword } from "../service/guestservice";
 
 dotenv.config();
 
@@ -81,6 +81,9 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
     }
     next();
   } catch (error) {
+    if (error instanceof WrongPassword) {
+      return res.status(400).send({ message: "Wrong password" });
+    }
     console.error("Invalid Token:", error);
     res.status(400).send({ message: "Invalid Token" });
   }

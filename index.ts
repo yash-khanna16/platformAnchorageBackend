@@ -178,8 +178,8 @@ async function moveExpiredData() {
         FROM moved_passengers
         RETURNING *
       )
-      INSERT INTO external_passenger_logs (company, phone, name, passenger_id, movement_id)
-      SELECT company, phone, name, passenger_id, movement_id
+      INSERT INTO external_passenger_logs (company, phone, name, passenger_id, movement_id, rank)
+      SELECT company, phone, name, passenger_id, movement_id, rank
       FROM moved_external_passengers;
     `;
 

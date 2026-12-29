@@ -1,9 +1,10 @@
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
-import pool from "../db";
+import pool, { withTransaction } from "../db";
 import {
   addCarQuery,
   addDriverQuery,
   checkConflictQuery,
+  fetchClashesQuery,
   deleteCarQuery,
   deleteDriverQuery,
   fetchAllCarsQuery,
@@ -115,6 +116,10 @@ export async function checkConflict(
   } catch (error) {
     throw error;
   }
+}
+
+export function fetchClashesModel(movement_id: string) {
+  return pool.query(fetchClashesQuery, [movement_id]);
 }
 
 export async function editMovementModel(details: editMovementDetailsType) {
@@ -273,61 +278,17 @@ export async function deleteDriverModel(name: string) {
 }
 
 export async function deletePassengerFromMovementModel(movementId: string, passengerId: string) {
-  // const client = await pool.connect();
-  try {
-    // await client.query('BEGIN');
-
-    // Fetch booking_id and check passenger count in the same query
-
-    // const result = await pool.query(`
-    //     WITH passenger_info AS (
-    //         SELECT
-    //             booking_id,
-    //             (SELECT COUNT(*) FROM passengers WHERE movement_id = $2) as passenger_count
-    //         FROM passengers
-    //         WHERE passenger_id = $1 AND movement_id = $2
-    //     ),
-    //     delete_passenger AS (
-    //         DELETE FROM passengers
-    //         WHERE passenger_id = $1 AND movement_id = $2
-    //         RETURNING *
-    //     )
-    //     SELECT passenger_info.booking_id, passenger_info.passenger_count
-    //     FROM passenger_info
-    //     LEFT JOIN delete_passenger ON true
-    // `, [passengerId, movementId]);
-    // 
-
-    // const { booking_id: bookingId, passenger_count: passengerCount } = result.rows[0];
-    // 
-
-    // If booking_id is not null, delete from external_passenger table
-    // if (!bookingId) {
-    await pool.query(
-      `
-          DELETE FROM external_passenger
-          WHERE passenger_id = $1
-      `,
-      [passengerId]
-    );
-    // }
-    await pool.query("DELETE FROM passengers where passenger_id=$1;", [passengerId]);
-
-    // If no passengers are left in the movement, delete the movement
-    // if (passengerCount === '1') { // Since we already deleted one passenger, check for 1
-    //     await pool.query(`
-    //         DELETE FROM movement
-    //         WHERE movement_id = $1
-    //     `, [movementId]);
-    // }
-
-    // await client.query('COMMIT');
+  return withTransaction(async (client) => {
+    await client.query("SELECT 1 FROM movement WHERE movement_id = $1 FOR UPDATE", [movementId]);
+    // A trip without passengers is not shown anywhere, but keeps its driver and car busy.
+    const { rows } = await client.query("SELECT passenger_id FROM passengers WHERE movement_id = $1", [movementId]);
+    if (rows.length === 1 && rows[0].passenger_id === passengerId) {
+      return { message: "This is the only passenger. Save another one first, or delete the whole trip." };
+    }
+    await client.query("DELETE FROM external_passenger WHERE passenger_id = $1", [passengerId]);
+    await client.query("DELETE FROM passengers WHERE passenger_id = $1", [passengerId]);
     return { message: "Passenger and related records deleted successfully." };
-  } catch (error) {
-    // await client.query('ROLLBACK');
-    console.error("Error deleting passenger:", error);
-    throw new Error("Error deleting passenger");
-  }
+  });
 }
 
 export async function fetchAllCarsModel() {

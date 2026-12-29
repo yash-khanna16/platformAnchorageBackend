@@ -11,8 +11,10 @@ import {
   serverTime,
   fetchThisRoom,
   fetchGuest,
+  fetchGuestAnyCase,
   fetchRooms,
   deleteBooking,
+  deleteMealsOfBooking,
   findRoomConflict,
   editGuestQuery,
   findRoom,
@@ -43,6 +45,9 @@ import {
   fetchMealsByBookingIdAnDateQuery as fetchMealsByBookingIdAndDateQuery,
   fetchBookingDataForRoomQuery,
   upsertGuestQuery,
+  lockBookingQuery,
+  leavePastMealsQuery,
+  moveOpenOrdersQuery,
 } from "./queries";
 import { fetchMovementQueryByMovementId } from "./movementqueries"
 
@@ -308,11 +313,13 @@ function guestDetailParams(details: BookingGuestDetails) {
   ];
 }
 
+type Client = { query: (text: string, params?: any[]) => Promise<QueryResult<any>> };
+
 // Creates the shared guests row for this email if it does not exist yet, or
 // refreshes it with the latest details. Never renames or deletes it.
 export async function upsertGuest(
   details: BookingGuestDetails & { email: string },
-  client: { query: (text: string, params?: any[]) => Promise<QueryResult<any>> } = pool
+  client: Client = pool
 ): Promise<QueryResult<any>> {
   return client.query(upsertGuestQuery, [details.email, ...guestDetailParams(details)]);
 }
@@ -328,9 +335,9 @@ export async function addBooking(bookingData: BookingGuestDetails & {
   additional: string;
   room: string;
   breakfast: number;
-}): Promise<QueryResult<any>> {
+}, client: Client = pool): Promise<QueryResult<any>> {
   try {
-    const result = await pool.query(addBookingDetails, [
+    const result = await client.query(addBookingDetails, [
       bookingData.booking_id,
       bookingData.checkin,
       bookingData.checkout,
@@ -367,27 +374,42 @@ export async function editGuestData(bookingData: {
   breakfast: number;
   originalEmail: string;
   guestId: string;
-}, originalRoom: string) {
+}, client: Client) {
   // The edited details are saved on this booking only. The guests row for the
   // email is created/refreshed, and the old email's row is left alone: renaming
   // or deleting it is what used to change other bookings' names and leave
   // "ghost" bookings that the room list could not show.
-  await withTransaction(async (client) => {
-    await client.query(editBookingDetails, [
-      bookingData.bookingId,
-      bookingData.checkin,
-      bookingData.checkout,
-      bookingData.email,
-      bookingData.meal_veg,
-      bookingData.meal_non_veg,
-      bookingData.remarks,
-      bookingData.additional,
-      originalRoom,
-      bookingData.breakfast,
-      ...guestDetailParams(bookingData),
-    ]);
-    await upsertGuest(bookingData, client);
-  });
+  await client.query(editBookingDetails, [
+    bookingData.bookingId,
+    bookingData.checkin,
+    bookingData.checkout,
+    bookingData.email,
+    bookingData.meal_veg,
+    bookingData.meal_non_veg,
+    bookingData.remarks,
+    bookingData.additional,
+    bookingData.room,
+    bookingData.breakfast,
+    ...guestDetailParams(bookingData),
+  ]);
+  await upsertGuest(bookingData, client);
+}
+
+// Two people who book the same room at the same moment take turns, so both see who is in it.
+export function lockRoom(room: string, client: Client) {
+  return client.query("SELECT pg_advisory_xact_lock(hashtext('room ' || $1))", [room]);
+}
+
+export function lockBooking(bookingId: string, client: Client) {
+  return client.query(lockBookingQuery, [bookingId]);
+}
+
+export function leavePastMeals(bookingId: string, pastBookingId: string, client: Client) {
+  return client.query(leavePastMealsQuery, [bookingId, pastBookingId]);
+}
+
+export async function moveOpenOrders(bookingId: string, room: string, client: Client): Promise<boolean> {
+  return ((await client.query(moveOpenOrdersQuery, [bookingId, room])).rowCount ?? 0) > 0;
 }
 
 export async function getServerTime(): Promise<QueryResult<any>> {
@@ -437,6 +459,9 @@ export async function findGuest(email: string): Promise<QueryResult<any>> {
     throw error;
   }
 }
+export function findGuestAnyCase(email: string): Promise<QueryResult<any>> {
+  return pool.query(fetchGuestAnyCase, [email]);
+}
 export async function deleteGuest(email: string): Promise<QueryResult<any>> {
   try {
     const result = await pool.query(deleteGuestDetails, [email]);
@@ -457,8 +482,10 @@ export async function fetchAllRooms() {
 
 export async function removeBooking(bookingId: string): Promise<QueryResult<any>> {
   try {
-    const result = await pool.query(deleteBooking, [bookingId]);
-    return result;
+    return await withTransaction(async (client) => {
+      await client.query(deleteMealsOfBooking, [bookingId]);
+      return client.query(deleteBooking, [bookingId]);
+    });
   } catch (error) {
     throw error;
   }
@@ -468,9 +495,9 @@ export async function findConflict(checkData: {
   room: string;
   checkin: Date;
   checkout: Date;
-}): Promise<QueryResult<any>> {
+}, client: Client = pool): Promise<QueryResult<any>> {
   try {
-    const result = await pool.query(findRoomConflict, [
+    const result = await client.query(findRoomConflict, [
       checkData.checkin,
       checkData.checkout,
       checkData.room,
