@@ -1,6 +1,7 @@
 -- The new guest ordering. It only adds things, so the version before it keeps working.
 -- Safe to run more than once.
 BEGIN;
+SET LOCAL lock_timeout = '5s'; -- rather stop than make the live app wait
 
 -- What staff can change without a release.
 CREATE TABLE IF NOT EXISTS settings (
