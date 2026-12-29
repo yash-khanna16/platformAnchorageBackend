@@ -15,6 +15,7 @@ import orderingroutes from "./routes/orderingroutes";
 import staffRoutes from "./routes/staffroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
 import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
+import { startSorryEmails } from "./service/ordering/lowratings";
 import cron from "node-cron";
 import pool from "./db";
 import http from "http";
@@ -51,6 +52,7 @@ if (!process.env.TRIAL) {
   restoreWelcomeEmails().catch((error) => console.error("Error restoring welcome emails:", error));
   startCheckInEmails();
   startThankYouEmails();
+  startSorryEmails();
 }
 // app.get("/abc",async function(req:Request,res:Response){
 //     const {password}=req.body;

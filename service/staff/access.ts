@@ -35,6 +35,8 @@ export const guestRules: Record<string, Rule> = {
   "/updateMeals": logged("meals"),
   "/getAllRooms": logged("orders"),
   "/fetchAllFeedback": logged("reports"),
+  "/countLowRatings": quiet("reports"),
+  "/followUpLowRating": logged("reports"),
   "/getEmailTemplate": quiet(),
   "/fetchAuditLog": quiet(),
 };

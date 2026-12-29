@@ -143,6 +143,23 @@ export async function sendPasswordLink(to: string, name: string, link: string, k
   });
 }
 
+// After 3 stars or fewer. An order is usually rated during the stay, a stay after it.
+export async function sendSorryEmail(to: string, name: string, order_id: string | null) {
+  const about = order_id ? `your order <b>#${esc(order_id)}</b>` : "your stay";
+  await stayMail.sendMail({
+    from: sender(process.env.NODE_MAIL_FROM_EMAIL),
+    to,
+    subject: `We are sorry about your ${order_id ? "order" : "stay"}`,
+    html: page(
+      p(`Dear ${esc(name)},`) +
+        p(`Thank you for telling us about ${about}. We are sorry it was not as good as it should have been.`) +
+        p(order_id ? "If we can still put it right, please call the front desk." : "We would like to hear more and do better.") +
+        button(`tel:${DESK.replace(" ", "")}`, `Call ${DESK}`) +
+        p("Team Anchorage")
+    ),
+  });
+}
+
 // The welcome text is kept on the Emails page. Staff put these words where they belong.
 export function fillWelcomeText(content: string, booking: { name: string; booking_id: string; room: string }): string {
   return content

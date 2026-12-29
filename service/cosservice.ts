@@ -1,4 +1,5 @@
 import { finalPrice, gstWithin, isMealOrder } from "../constants";
+import { noteRating } from "./ordering/lowratings";
 import {
   addOrderModel,
   deleteItemModel,
@@ -836,7 +837,8 @@ export async function insertFeedBackCOSService(type: string, booking_id: string,
   return new Promise((resolve, reject) => {
     const last_modified = new Date();
     insertFeedbackCOSModel(type, booking_id, rating, comment, last_modified)
-      .then((results) => {
+      .then(async (results) => {
+        if (type === "stay") await noteRating({ kind: "stay", id: booking_id });
         resolve(results);
       })
       .catch((error) => {
