@@ -1,5 +1,5 @@
 import pool, { withTransaction } from "../db";
-import { finalPrice, gstOn } from "../constants";
+import { gstOn } from "../constants";
 import { convertUTCToIST } from "../service/guestservice";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, orderType } from "../types/cos";
 import {
@@ -10,18 +10,12 @@ import {
   fetchAllItemsQuery,
   fetchAllOrdersQuery,
   fetchAvailabilityOfItemsQuery,
-  fetchBookingByEmailIdQuery,
-  fetchBookingFromRoomQuery,
-  fetchOrderByBookingIdQuery,
   fetchOrderQuery,
   fetchOrderStatusQuery,
-  fetchOTPQuery,
   updateItemQuery,
   updateOrderStatusQuery,
-  updateOTPQuery,
   fetchBookingByBookingIdQuery,
   setDelayQuery as updateDelayQuery,
-  updateFeedbackQuery,
   fetchFeedbackCOSQuery,
   insertFeedbackCOSQuery,
   fetchItemsQuery,
@@ -38,7 +32,6 @@ import {
   fetchUsageRestrictionQuery,
   fetchUserRestrictionQuery,
   fetchCouponDetailsQuery,
-  fetchAllCouponsQuery,
   addCategoryQuery,
   fetchCategoryQuery,
   updateCategoryNameQuery,
@@ -64,36 +57,6 @@ import {
 import { v4 as uuidv4 } from "uuid";
 
 const coupon_id_checkin = '0442e20b-020f-438a-a6b4-3c0564e2f5a1';
-
-export async function fetchBookingByRoomModel(room: string) {
-  try {
-    const result = await pool.query(fetchBookingFromRoomQuery, [room]);
-    return result.rows;
-  } catch (error) {
-    console.error("Error fetching booking from room", error);
-    throw new Error("Error fetching booking from room");
-  }
-}
-
-export async function updateOTP(email: string, otp: string, expiry: number, tries: number) {
-  try {
-    const result = await pool.query(updateOTPQuery, [email, otp, expiry, tries]);
-    return result.rows;
-  } catch (error) {
-    console.error("Error updating OTP", error);
-    throw new Error("Error updating OTP");
-  }
-}
-
-export async function fetchOTP(email: string) {
-  try {
-    const result = await pool.query(fetchOTPQuery, [email]);
-    return result.rows;
-  } catch (error) {
-    console.error("Error updating OTP", error);
-    throw new Error("Error updating OTP");
-  }
-}
 
 export async function fetchAllItemsModel() {
   try {
@@ -222,66 +185,6 @@ export async function deleteOrderModel(orderid: string, onlyFrom: string[] | nul
   }
 }
 
-export async function fetchOrderByBookingIdModel(bookingId: string) {
-  try {
-    const result = await pool.query(fetchOrderByBookingIdQuery, [bookingId]);
-
-    if (result.rows.length === 0) {
-      return [];
-    }
-
-    const orders: { [key: string]: any } = {};
-
-
-    result.rows.forEach((row: { order_id: Number, booking_id: string, item_id: string, name: string, description: string, qty: Number, created_at: Number, price: Number, type: string, status: string, rating: Number, feedback: string, category: string, discount: number, platform_fee: any, gst: any, platform_fee_gst: any }) => {
-      const { order_id, booking_id, item_id, name, description, qty, created_at, price, type, status, rating, feedback, category, discount, platform_fee, gst, platform_fee_gst } = row;
-
-      const orderIdKey = order_id.toString();
-      if (!orders[orderIdKey]) {
-        orders[orderIdKey] = {
-          orderId: order_id,
-          bookingId: booking_id,
-          orderedOn: created_at,
-          orderStatus: status,
-          rating: rating,
-          feedback: feedback,
-          discount: discount,
-          // pg returns NUMERIC columns as strings - cast so downstream "+"
-          // does addition instead of string concatenation.
-          platformFee: Number(platform_fee) || 0,
-          gst: Number(gst) || 0,
-          platformFeeGst: Number(platform_fee_gst) || 0,
-          items: [],
-        };
-      }
-
-      orders[orderIdKey].items.push({
-        itemId: item_id,
-        itemName: name,
-        itemDescription: description,
-        itemQty: qty,
-        itemPrice: price,
-        itemFinalPrice: finalPrice(Number(price)),
-        itemType: type,
-        itemCategory: category
-      });
-    });
-
-
-    const ordersArray = Object.values(orders);
-
-
-    ordersArray.sort((a, b) => b.orderId - a.orderId);
-
-
-
-    return ordersArray;
-  } catch (error) {
-    console.error("Error fetching orders", error);
-    throw new Error("Error fetching orders");
-  }
-}
-
 export async function fetchAllOrdersModel() {
   try {
     const result = await pool.query(fetchAllOrdersQuery);
@@ -356,16 +259,6 @@ export async function fetchOrderStatusModel(orderid: string): Promise<string | n
   }
 }
 
-export async function fetchBookingByEmailId(emailId: string) {
-  try {
-    const result = await pool.query(fetchBookingByEmailIdQuery, [emailId]);
-    return (result.rows);
-  } catch (error) {
-    console.error("Error updating item status", error);
-    throw new Error("Error updating item status");
-  }
-}
-
 export async function fetchBookingByBookingIdModel(bookingId: string) {
   try {
 
@@ -394,15 +287,6 @@ export async function updateDelayModel(delay: string, order_id: string) {
   } catch (error) {
     console.error("Error updating delay", error);
     throw new Error("Error updating delay");
-  }
-}
-export async function updateFeedbackModel(rating: number, feedback: string, order_id: string) {
-  try {
-    const result = await pool.query(updateFeedbackQuery, [rating, feedback, order_id]);
-    return result.rows;
-  } catch (error) {
-    console.error("Error updating feedback", error);
-    throw new Error("Error updating feedback");
   }
 }
 
@@ -458,17 +342,6 @@ export async function addCategory(itemDetails: itemDetailsType) {
   } catch (error) {
     console.error("Error updating feedback cos", error);
     throw new Error("Error updating feedback cos");
-  }
-}
-
-export async function fetchAllCouponsModel(email: string) {
-  try {
-    const result = await pool.query(fetchAllCouponsQuery, [email]);
-    console.log("fetch All coupons: ", result.rows)
-    return result.rows;
-  } catch (error) {
-    console.error("Error fetching coupons", error);
-    throw new Error("Error fetching coupons");
   }
 }
 

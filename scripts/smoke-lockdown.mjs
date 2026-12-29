@@ -4,7 +4,7 @@
 //   node scripts/smoke-lockdown.mjs http://localhost:8001 [room]
 //
 // `room` is optional: a room with someone staying in it, to check which guest
-// details the public endpoints return.
+// details check-in returns.
 
 const base = process.argv[2] ?? "http://localhost:8000";
 const room = process.argv[3];
@@ -36,20 +36,25 @@ for (const path of ["fetchAllItems", "fetchAllOrders", "fetchAllCouponsAdmin"]) 
 const fake = await call("/api/admin/cos/fetchAllItems", { headers: { token: "not-a-real-login" } });
 check("a made-up login is refused", fake.status === 400, `got ${fake.status}`);
 
-const zero = await call("/api/cos/addOrder", json({ orderDetails: { booking_id: "none", items: [{ item_id: "none", qty: -1 }] } }));
-check("negative quantities are refused", zero.status === 400, `got ${zero.status}`);
+const cart = async (qty) => (await call("/api/ordering/cart", json({ room: "check", kind: "food", items: [{ id: "none", qty }] }))).status;
+const [one, negative] = [await cart(1), await cart(-1)];
+check("the cart opens, and negative quantities are refused", one === 200 && negative === 400, `got ${one} and ${negative}`);
 
-const menu = await call("/api/cos/fetchAllItems", { headers: { bookingid: "" } });
-check("guest menu still loads", menu.status === 200 && Array.isArray(menu.body), `got ${menu.status}`);
-
-if (room) {
-  const hidden = ["guest_phone", "guest_id_number", "document_url", "document_url_back", "remarks", "phone", "id", "otp"];
-  for (const path of ["fetchBookingByRoom", "fetchCheckInByBoom"]) {
-    const res = await call(`/api/cos/${path}`, { headers: { room } });
-    const leaked = [...new Set((Array.isArray(res.body) ? res.body : []).flatMap((row) => hidden.filter((f) => f in row)))];
-    check(`${path} hides personal details (${res.body.length ?? 0} rows)`, res.status === 200 && leaked.length === 0, leaked.join(", ") || res.status);
-  }
+// Of the guest app before December 2026 only check-in and the rating of a stay are left under /api/cos.
+const closed = {
+  GET: ["fetchBookingByRoom", "sendOTPbyEmail", "fetchAllItems", "verifyOTP", "fetchOrdersByBookingId", "fetchBookingByBookingId", "fetchSchedule", "updateFeedback", "fetchAllCoupons", "fetchGuestDataByEmail"],
+  POST: ["addOrder", "validateCoupon"],
+};
+const open = [];
+for (const [method, paths] of Object.entries(closed)) {
+  for (const path of paths) if ((await call(`/api/cos/${path}`, method === "POST" ? json({}) : {})).status !== 404) open.push(path);
 }
+check("the addresses of the earlier guest app are closed", open.length === 0, `still open: ${open.join(", ")}`);
+
+const found = await call("/api/cos/fetchCheckInByBoom", { headers: { room: room ?? "check" } });
+const hidden = ["guest_phone", "guest_id_number", "document_url", "document_url_back", "remarks", "phone", "id", "otp"];
+const leaked = [...new Set((Array.isArray(found.body) ? found.body : []).flatMap((row) => hidden.filter((f) => f in row)))];
+check(`check-in finds a room and hides personal details (${found.body.length ?? 0} guests)`, found.status === 200 && Array.isArray(found.body) && leaked.length === 0, leaked.join(", ") || `got ${found.status}`);
 check("server is still up", (await call("/")).status === 200, "no answer");
 console.log(failed ? `\n${failed} check(s) failed. Do not swap this container in.` : "\nAll good.");
 process.exit(failed ? 1 : 0);
