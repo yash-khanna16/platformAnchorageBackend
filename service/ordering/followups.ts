@@ -6,15 +6,53 @@ import { firstName, Stay } from "./guest";
 import { isRealEmail, sendCheckInEmail, sendThankYouEmail } from "./mail";
 import { readDishes } from "./menu";
 import { readOffers } from "./offers";
+import { priorityQueue } from "../priorityqueue";
 
 const MINUTE = 60 * 1000;
+const CHECK_IN_EMAIL_DELAY = 35 * MINUTE;
 
 // ---- 35 minutes after the online check-in
 
+// Who is waiting for it is kept in the settings table, so a restart of the server loses nobody.
+// One row per stay, also after sending: checking in twice does not bring a second email.
+const planKey = (booking_id: string) => `check_in_email:${booking_id}`;
+
 export function planCheckInEmail(booking_id: string) {
-  setTimeout(() => {
-    checkInEmail(booking_id).catch((error) => console.error("Check-in email failed:", error));
-  }, 35 * MINUTE);
+  // Arrived before the welcome email went out: "we look forward to your stay" would come too late.
+  priorityQueue.removeById(booking_id);
+  pool
+    .query(
+      `INSERT INTO settings (key, value) VALUES ($1, jsonb_build_object('due', now() + $2 * interval '1 millisecond'))
+       ON CONFLICT (key) DO NOTHING`,
+      [planKey(booking_id), CHECK_IN_EMAIL_DELAY]
+    )
+    .catch((error: unknown) => console.error("Check-in email could not be planned:", error));
+}
+
+// Marked before it is sent: a crash can skip a guest, but nobody gets it twice.
+export async function sendDueCheckInEmails(): Promise<number> {
+  const { rows } = await pool.query(
+    `UPDATE settings SET value = value || '{"done": true}', modified_at = now()
+     WHERE starts_with(key, 'check_in_email:') AND NOT value ? 'done' AND (value->>'due')::timestamptz <= now()
+     RETURNING substr(key, length('check_in_email:') + 1) AS booking_id`
+  );
+  let sent = 0;
+  for (const { booking_id } of rows) {
+    try {
+      if (await checkInEmail(booking_id)) sent += 1;
+    } catch (error) {
+      console.error("Check-in email failed:", error);
+    }
+  }
+  // Nobody checks in again a month later.
+  await pool.query("DELETE FROM settings WHERE starts_with(key, 'check_in_email:') AND modified_at < now() - interval '30 days'");
+  return sent;
+}
+
+export function startCheckInEmails() {
+  const look = () => sendDueCheckInEmails().catch((error) => console.error("Check-in emails failed:", error));
+  setInterval(look, MINUTE);
+  look();
 }
 
 // Only while the free dish is still theirs, and only if they have not found the menu yet.

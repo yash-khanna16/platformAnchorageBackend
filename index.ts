@@ -12,7 +12,7 @@ import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
 import orderingroutes from "./routes/orderingroutes";
-import { startThankYouEmails } from "./service/ordering/followups";
+import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
 import cron from "node-cron";
 import pool from "./db";
 import http from "http";
@@ -47,6 +47,7 @@ server.listen(port, () => {
 // While a release is tested beside the live server, only the live one sends emails.
 if (!process.env.TRIAL) {
   restoreWelcomeEmails().catch((error) => console.error("Error restoring welcome emails:", error));
+  startCheckInEmails();
   startThankYouEmails();
 }
 // app.get("/abc",async function(req:Request,res:Response){

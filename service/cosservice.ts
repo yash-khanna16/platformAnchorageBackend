@@ -53,7 +53,7 @@ import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
 import jwt from "jsonwebtoken";
-import { sendOrderEmail } from "./ordering/mail";
+import { isRealEmail, sendOrderEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
@@ -633,7 +633,8 @@ export async function deleteOrderService(orderId: string, reason: string, reject
 
       const details = await fetchAllOrdersService();
 
-      if (reject) {
+      // Placeholder addresses belong to nobody.
+      if (reject && isRealEmail(orderDetails[0].guest_email)) {
         const mailOptions = {
           from: process.env.COS_EMAIL,
           to: orderDetails[0].guest_email,
