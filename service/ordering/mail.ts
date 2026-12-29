@@ -25,6 +25,9 @@ const orderMail = nodemailer.createTransport({
   auth: { user: process.env.COS_EMAIL_USER, pass: process.env.COS_EMAIL_PASSWORD },
 });
 
+// The name guests see as the sender. The address stays the mailbox's own.
+export const sender = (address: string | undefined) => ({ name: "CVKA Delhi", address: address ?? "" });
+
 // Staff fill in an address at chotahaathi.com when a guest has none.
 export const isRealEmail = (email: string | null | undefined): email is string =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email?.trim() ?? "") && !/@chotahaathi\.com$/i.test(email!.trim());
@@ -51,7 +54,7 @@ const tagged = (path: string, values: Record<string, string>, source: string) =>
 
 export async function sendCodeEmail(to: string, code: string) {
   await stayMail.sendMail({
-    from: process.env.NODE_MAIL_FROM_EMAIL,
+    from: sender(process.env.NODE_MAIL_FROM_EMAIL),
     to,
     subject: `${code} is your Anchorage code`,
     html: page(
@@ -70,7 +73,7 @@ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1
 export async function sendCheckInEmail(to: string, name: string, room: string, dish: string, terms: string) {
   const gift = `free ${dish.toLowerCase()}`;
   await orderMail.sendMail({
-    from: process.env.COS_EMAIL,
+    from: sender(process.env.COS_EMAIL),
     to,
     subject: `Your ${gift} is waiting`,
     html: page(
@@ -85,7 +88,7 @@ export async function sendCheckInEmail(to: string, name: string, room: string, d
 
 export async function sendThankYouEmail(to: string, booking_id: string) {
   await stayMail.sendMail({
-    from: process.env.NODE_MAIL_FROM_EMAIL,
+    from: sender(process.env.NODE_MAIL_FROM_EMAIL),
     to,
     subject: "Thank you for staying with us",
     html: page(
@@ -145,7 +148,7 @@ export async function sendOrderEmail(order_id: string) {
 
   const toGuest = isRealEmail(order.guest_email);
   await orderMail.sendMail({
-    from: process.env.COS_EMAIL,
+    from: sender(process.env.COS_EMAIL),
     to: toGuest ? order.guest_email.trim() : process.env.OWNER_EMAIL,
     cc: toGuest ? process.env.OWNER_EMAIL : undefined,
     bcc: process.env.ADMIN_EMAIL,

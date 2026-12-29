@@ -43,7 +43,7 @@ import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType
 import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
-import { isRealEmail, sendOrderEmail } from "./ordering/mail";
+import { isRealEmail, sender, sendOrderEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
@@ -545,7 +545,7 @@ export async function deleteOrderService(orderId: string, reason: string, reject
       // Placeholder addresses belong to nobody.
       if (reject && isRealEmail(orderDetails[0].guest_email)) {
         const mailOptions = {
-          from: process.env.COS_EMAIL,
+          from: sender(process.env.COS_EMAIL),
           to: orderDetails[0].guest_email,
           subject: `Items Cancellation - [Order #${orderDetails[0].order_id}]`,
           html: `
@@ -719,7 +719,7 @@ async function sendDeliveredEmail(orderid: string) {
   if (!order?.guest_email) return;
 
   const mailOptions = {
-    from: process.env.COS_EMAIL,
+    from: sender(process.env.COS_EMAIL),
     to: order.guest_email,
     subject: `Items Delivered - [Order #${order.order_id}]`,
     html: `
