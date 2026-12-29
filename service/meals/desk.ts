@@ -161,6 +161,11 @@ async function reminderAt(at: number, listOf: (day: string) => Promise<DayList>)
 export async function answerRequest(id: string, add: boolean, by: string) {
   const at = new Date();
   await withTransaction(async (db) => {
+    // The day's turn first, as everywhere else. A guest who asks again at this moment has it, and
+    // changes the same question.
+    const asked = await db.query("SELECT to_char(day, 'YYYY-MM-DD') AS day FROM meal_requests WHERE id = $1", [id]);
+    if (!asked.rows[0]) return;
+    await takeTurns(asked.rows[0].day, db);
     const { rows } = await db.query(
       `UPDATE meal_requests SET answer = $2, answered_at = $3, answered_by = $4
        WHERE id = $1 AND answer IS NULL AND asked_at > $5
@@ -169,7 +174,6 @@ export async function answerRequest(id: string, add: boolean, by: string) {
     );
     if (!rows[0] || !add) return;
     const { booking_id, day, meal, kind, phone } = rows[0];
-    await takeTurns(day, db);
     const guest = (await readDay(day, at.getTime(), db)).guests.find((one) => one.booking_id === booking_id);
     if (!guest) return;
     // Somebody may have put the guest on the list by hand meanwhile. Then that number stays.
