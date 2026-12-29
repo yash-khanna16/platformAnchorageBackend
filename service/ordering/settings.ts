@@ -1,5 +1,5 @@
-// What staff can change about ordering without a release: the switch, the kitchen's hours
-// and the buffets. All times are India time.
+// What staff can change about ordering without a release: the switch, the kitchen's hours,
+// the buffets, and if food is sold during them. All times are India time.
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { BadInput } from "./errors";
@@ -8,7 +8,7 @@ export const BUFFET_DAYS = ["every day", "weekdays", "weekends", "off"] as const
 export type BuffetDays = (typeof BUFFET_DAYS)[number];
 export type Hours = { from: string; to: string };
 export type Buffet = Hours & { name: string; days: BuffetDays };
-export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[] };
+export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[]; during_buffets: boolean };
 
 export const DEFAULT_SETTINGS: OrderingSettings = {
   open: true,
@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: OrderingSettings = {
     { name: "Lunch", from: "13:00", to: "15:00", days: "every day" },
     { name: "Dinner", from: "19:00", to: "22:00", days: "every day" },
   ],
+  during_buffets: false,
 };
 
 const isTime = (value: unknown): value is string => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -37,7 +38,10 @@ export function checkSettings(value: any): OrderingSettings {
     if (!BUFFET_DAYS.includes(buffet.days)) throw new BadInput(`Please choose the days for ${name}.`);
     return { name, ...readHours(buffet, name), days: buffet.days };
   });
-  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets };
+  // Missing in settings that were saved before this choice existed: then nothing is sold during a buffet.
+  const during_buffets = value.during_buffets ?? false;
+  if (typeof during_buffets !== "boolean") throw new BadInput("Please say if food is sold during a buffet.");
+  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets, during_buffets };
 }
 
 export async function getOrderingSettings(db: Pick<PoolClient, "query"> = pool): Promise<OrderingSettings> {

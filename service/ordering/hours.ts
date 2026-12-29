@@ -1,7 +1,8 @@
 // When food can be ordered.
 //
 //   stopped  staff switched ordering off
-//   buffet   a buffet is being served, so nothing is sold
+//   buffet   a buffet is being served and nothing else is sold (staff can allow it, then the
+//            kitchen's hours count as at any other time)
 //   open     the full kitchen works
 //   night    only the dishes marked "day and night"
 //
@@ -32,18 +33,27 @@ function served(days: string, dayStart: number): boolean {
   return days === "every day" || (days === "weekends" && weekend) || (days === "weekdays" && !weekend);
 }
 
+// Today, and yesterday for hours that go past midnight.
+const daysAround = (at: number) => [startOfDay(at), startOfDay(at) - DAY];
+
+function during(hours: Hours, day: number, at: number): boolean {
+  const [from, to] = span(hours, day);
+  return at >= from && at < to;
+}
+
+function buffetAt(settings: OrderingSettings, at: number): string | null {
+  for (const day of daysAround(at)) {
+    const buffet = settings.buffets.find((b) => served(b.days, day) && during(b, day, at));
+    if (buffet) return buffet.name;
+  }
+  return null;
+}
+
 function phaseAt(settings: OrderingSettings, at: number): Phase {
   if (!settings.open) return { name: "stopped" };
-  const today = startOfDay(at);
-  const during = (hours: Hours, day: number) => {
-    const [from, to] = span(hours, day);
-    return at >= from && at < to;
-  };
-  for (const day of [today, today - DAY]) {
-    const buffet = settings.buffets.find((b) => served(b.days, day) && during(b, day));
-    if (buffet) return { name: "buffet", buffet: buffet.name };
-  }
-  return { name: during(settings.kitchen, today) || during(settings.kitchen, today - DAY) ? "open" : "night" };
+  const buffet = settings.during_buffets ? null : buffetAt(settings, at);
+  if (buffet) return { name: "buffet", buffet };
+  return { name: daysAround(at).some((day) => during(settings.kitchen, day, at)) ? "open" : "night" };
 }
 
 const same = (a: Phase, b: Phase) => a.name === b.name && a.buffet === b.buffet;
@@ -59,7 +69,7 @@ export function clock(at: number): string {
 export type Now = {
   phase: PhaseName;
   line: string; // the line under the greeting
-  buffet: string | null;
+  buffet: string | null; // the one being served now, also when food can be ordered beside it
   until: string | null; // when this phase ends
   canOrder: (dayAndNight: boolean) => boolean;
   // When a dish can be ordered next, in ms. Null when that is not known.
@@ -89,7 +99,7 @@ export function readClock(settings: OrderingSettings, at = Date.now()): Now {
   return {
     phase: phase.name,
     line,
-    buffet: phase.buffet ?? null,
+    buffet: settings.open ? buffetAt(settings, at) : null,
     until,
     canOrder: (dayAndNight) => orderable(phase, dayAndNight),
     nextTime: (dayAndNight) => ahead.find((moment) => orderable(phaseAt(settings, moment), dayAndNight)) ?? null,
