@@ -187,11 +187,13 @@ export const INVITATION = 7 * DAY;
 const FORGOTTEN = HOUR;
 export const MIN_PASSWORD = 10;
 
+// Only letters and digits, because some phones leave out a dash that stands at the end of a link.
+const newLink = () => randomBytes(24).toString("base64url").replace(/[-_]/g, "0");
 const fingerprint = (link: string) => createHash("sha256").update(link).digest("hex");
 const linkTo = (link: string) => new URL(`/admin/password?link=${link}`, process.env.STAFF_APP_URL).href;
 
 export async function makeLink(email: string, lasts: number, db: Db = pool): Promise<string> {
-  const link = randomBytes(24).toString("base64url");
+  const link = newLink();
   await db.query("DELETE FROM staff_links WHERE ends_at < now()");
   await db.query("INSERT INTO staff_links (hash, email, ends_at) VALUES ($1, $2, $3)", [fingerprint(link), email, new Date(Date.now() + lasts)]);
   return linkTo(link);
