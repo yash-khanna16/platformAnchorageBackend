@@ -1,8 +1,11 @@
 // Who may do what in the staff app.
 //
-// Somebody has some of the ticks below, or is an owner with full access. Every address of the server that belongs
-// to the staff app stands in one of the lists here, with the ticks that open it. An address in
-// no list is only for full access, so a new one stays closed until somebody adds it.
+// Somebody has some of the ticks below, or is an owner with full access. One owner is the main one:
+// only they can change or remove the other owners, and nobody can change or remove them.
+//
+// Every address of the server that belongs to the staff app stands in one of the lists here, with
+// the ticks that open it. An address in no list is only for full access, so a new one stays closed
+// until somebody adds it.
 import { NextFunction, Request, Response, Router } from "express";
 import { addAuditLogs } from "../guestservice";
 
@@ -11,6 +14,7 @@ export const TICKS = [...PAGES, "delete"] as const;
 export type Tick = (typeof TICKS)[number];
 
 export const isFull = (staff: { access: string[] }) => staff.access.includes("full");
+export const isMain = (staff: { access: string[] }) => staff.access.includes("main");
 export const may = (staff: { access: string[] }, tick: Tick) => isFull(staff) || staff.access.includes(tick);
 
 // One of the ticks in `open` is enough. `also` is needed on top.
@@ -29,6 +33,8 @@ export const guestRules: Record<string, Rule> = {
   "/getAvailableRooms": quiet("bookings"),
   "/instantAvailableRooms": quiet("bookings"),
   "/getMigrationRooms": logged("bookings"),
+  "/addRoom": logged("bookings"),
+  "/deleteRoom": logged("bookings"),
   "/fetchMealsByBookingId": quiet("bookings"),
   "/fetchOccupancyByBooking": quiet("bookings"),
   "/fetchBookingLogs": quiet("bookings"),
@@ -39,8 +45,9 @@ export const guestRules: Record<string, Rule> = {
   "/fetchAllFeedback": logged("reports"),
   "/countLowRatings": quiet("reports"),
   "/followUpLowRating": logged("reports"),
-  "/getEmailTemplate": quiet(),
-  "/fetchAuditLog": quiet(),
+  "/fetchAuditLog": quiet("reports"),
+  "/getEmailTemplate": quiet("menu"),
+  "/editEmailTempalate": logged("menu"),
 };
 
 export const mealRules: Record<string, Rule> = {
