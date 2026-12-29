@@ -48,6 +48,9 @@ export const menu = answer(async (req) => {
   return readMenu(await currentStay(req.headers.token, room));
 });
 
+// For the staff app, also before anybody has signed in.
+export const snow = answer(async () => ({ snow: (await getOrderingSettings()).snow }));
+
 export const cart = answer((req) => readCart(req.headers.token, roomOf(req), checkKind(req.body?.kind), checkItems(req.body?.items)));
 
 export const order = answer(async (req) => {

@@ -96,5 +96,6 @@ export async function readMenu(stay: Stay | null) {
     essentials: onSale.filter((dish) => dish.kind === "essentials").map(card),
     offers,
     buffets: settings.buffets.filter((buffet) => buffet.days !== "off"),
+    snow: settings.snow,
   };
 }

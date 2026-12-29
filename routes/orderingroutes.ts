@@ -1,9 +1,10 @@
 import { Router } from "express";
-import { cart, checkCode, checkin, code, confirm, menu, myStay, order, orders, photo, rate, waiting } from "../controllers/orderingcontroller";
+import { cart, checkCode, checkin, code, confirm, menu, myStay, order, orders, photo, rate, snow, waiting } from "../controllers/orderingcontroller";
 import { guestMealRoutes } from "./mealroutes";
 const router = Router();
 
 router.get("/menu", menu);
+router.get("/snow", snow);
 router.post("/cart", cart);
 router.post("/order", order);
 router.post("/confirm", confirm);
