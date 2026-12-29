@@ -1,5 +1,6 @@
 # A second, smaller server beside today's one, step by step, from CloudShell. Any step can be run again.
 # Before the first step:  export SERVER=<the id of today's server, i-...>
+# Another one later, for example from the kept copy when a server is broken:  export NEW=anchorage-server-3
 #   show        how things stand, changes nothing
 #   copy        a copy of today's disk, while the server keeps running
 #   start       the new server from the newest copy: cut off from everything, with a fixed address
@@ -13,7 +14,7 @@ import boto3, os, socket, ssl, sys, time
 from botocore.exceptions import ClientError, WaiterError
 
 R, SITE, SIZE, OLD = "ap-south-1", "platformanchorage.com", "t3a.small", os.environ.get("SERVER", "")
-NAME, COPY, CLOSED = "anchorage-server-2", "anchorage-server-copy", "anchorage-cut-off"
+NAME, COPY, CLOSED = os.environ.get("NEW", "anchorage-server-2"), "anchorage-server-copy", "anchorage-cut-off"
 PAGES = {"staff app": (SITE, "/admin/login"), "guest menu": ("orders." + SITE, "/api/ordering/menu"), "server": ("api." + SITE, "/")}
 WHAT = " ".join(sys.argv[1:]) or "show"
 e, r53, rds = (boto3.client(x, region_name=R) for x in ("ec2", "route53", "rds"))
@@ -29,6 +30,7 @@ def new(): return machine(named(NAME))
 def runs(m): return bool(m) and m["State"]["Name"] == "running"
 def copy_(): return max(e.describe_images(Owners=["self"], Filters=named(COPY))["Images"], key=lambda x: x["CreationDate"], default=None)
 def fixed(): return one("the fixed address", e.describe_addresses(Filters=named(NAME))["Addresses"])
+def at(m): return m.get("PublicIpAddress") or next((a["PublicIp"] for a in e.describe_addresses(Filters=[{"Name": "instance-id", "Values": [m["InstanceId"]]}])["Addresses"]), None)
 def groups(m): return [g["GroupId"] for g in m["SecurityGroups"]]
 def rules(g, way="IpPermissions"): return e.describe_security_groups(GroupIds=[g])["SecurityGroups"][0][way]
 def closed(): return next((g["GroupId"] for g in e.describe_security_groups(Filters=[{"Name": "group-name", "Values": [CLOSED]}])["SecurityGroups"]), None)
@@ -60,13 +62,13 @@ def window(on):   # port 8000 between the two servers, for the time of the move
 
 def show():
     o, n, i, a = old(), new(), copy_(), fixed(); ip = a and a["PublicIp"]
-    print("today's server:", o["State"]["Name"], o["InstanceType"], o.get("PublicIpAddress"), "inside", o.get("PrivateIpAddress"))
-    if runs(o): visit(o["PublicIpAddress"])
+    print("today's server:", o["State"]["Name"], o["InstanceType"], at(o), "inside", o.get("PrivateIpAddress"))
+    if runs(o): visit(at(o))
     print("copy of its disk:", f"{i['ImageId']} {i['State']}, made {i['CreationDate'][:16]} UTC" if i else "none")
     print("new server:", f"{n['State']['Name']} {n['InstanceType']} {ip} inside {n.get('PrivateIpAddress')}, " + ("open" if is_open() else "CUT OFF" if runs(n) else "off") if n else "none")
     if is_open(): visit(ip)
-    for who, at in (("today's server", o.get("PublicIpAddress")), ("the new server", ip)):
-        if names(at): print("these lead to", who + ":", ", ".join(f"{x['Name'].rstrip('.')} ({x['TTL']} s)" for x in names(at)))
+    for who, there in (("today's server", at(o)), ("the new server", ip)):
+        if names(there): print("these lead to", who + ":", ", ".join(f"{x['Name'].rstrip('.')} ({x['TTL']} s)" for x in names(there)))
     print("the database lets in:", " ".join(f"{u['GroupId']}{' (both servers)' if u['GroupId'] in groups(o) else ''}" for u in db_rules("UserIdGroupPairs")), " ".join(c["CidrIp"] for c in db_rules("IpRanges")))
 def db_rules(kind):
     return [x for d in rds.describe_db_instances()["DBInstances"] for g in d["VpcSecurityGroups"] for p in rules(g["VpcSecurityGroupId"]) if p["IpProtocol"] == "-1" or p.get("FromPort", 0) <= 5432 <= p.get("ToPort", 0) for x in p[kind]]
@@ -87,7 +89,7 @@ def start():
         size = next(b["Ebs"]["VolumeSize"] for b in i["BlockDeviceMappings"] if b["DeviceName"] == i["RootDeviceName"])
         same = {k: v for k, v in {"KeyName": o.get("KeyName"), "IamInstanceProfile": o.get("IamInstanceProfile") and {"Arn": o["IamInstanceProfile"]["Arn"]}}.items() if v}
         n = e.run_instances(ImageId=i["ImageId"], InstanceType=SIZE, MinCount=1, MaxCount=1, SubnetId=o["SubnetId"], SecurityGroupIds=[g], CreditSpecification={"CpuCredits": "unlimited"},
-                            BlockDeviceMappings=[{"DeviceName": i["RootDeviceName"], "Ebs": {"VolumeSize": size, "VolumeType": "gp3", "Encrypted": True}}], UserData="#cloud-config\nrepo_upgrade: none\n",
+                            BlockDeviceMappings=[{"DeviceName": i["RootDeviceName"], "Ebs": {"VolumeSize": size, "VolumeType": "gp3", "Encrypted": True, "DeleteOnTermination": True}}], UserData="#cloud-config\nrepo_upgrade: none\n",
                             MetadataOptions={k: v for k, v in o["MetadataOptions"].items() if k in ("HttpTokens", "HttpPutResponseHopLimit")}, TagSpecifications=[tag("instance", NAME), tag("volume", NAME)], **same)["Instances"][0]
         print("new server", n["InstanceId"], "is starting, please wait")
     elif not runs(n): e.start_instances(InstanceIds=[n["InstanceId"]])
@@ -104,7 +106,7 @@ def open_():
 
 def turn(where):
     o, a = old(), fixed()
-    ways = [o.get("PublicIpAddress"), a and a["PublicIp"]]; from_, to = ways if where == "new" else ways[::-1]
+    ways = [at(o), a and a["PublicIp"]]; from_, to = ways if where == "new" else ways[::-1]
     if not to or (where == "new" and not is_open()): stop("that server is not ready for visitors.")
     if not visit(to): stop("not all sites answer there. The names stay as they are.")
     found = names(from_) or stop("no name leads to the other server.")
@@ -113,7 +115,7 @@ def turn(where):
 
 def old_off():
     o, a = old(), fixed()
-    if not a or not is_open() or names(o.get("PublicIpAddress")) or not names(a["PublicIp"]): stop("the names do not lead to the new server.")
+    if not a or not is_open() or names(at(o)) or not names(a["PublicIp"]): stop("the names do not lead to the new server.")
     if not visit(a["PublicIp"]) or not alone(a["PublicIp"]): stop("the new server still needs today's. First: move.sh take there, move.sh give here.")
     e.stop_instances(InstanceIds=[OLD]); e.get_waiter("instance_stopped").wait(InstanceIds=[OLD])
     if not visit(a["PublicIp"], 3): old_on(); stop("without today's server not all sites answered, so I started it again.")
@@ -133,7 +135,7 @@ def new_off():
 def undo():
     a, n, o = fixed(), new(), old()
     if a and names(a["PublicIp"]): stop("the names lead to the new server. First: names old")
-    if not runs(o) or not visit(o["PublicIpAddress"]) or not alone(o["PublicIpAddress"]): stop("today's server does not do everything alone. First: move.sh take here, move.sh give there.")
+    if not runs(o) or not visit(at(o)) or not alone(at(o)): stop("today's server does not do everything alone. First: move.sh take here, move.sh give there.")
     if runs(n):
         e.stop_instances(InstanceIds=[n["InstanceId"]]); e.get_waiter("instance_stopped").wait(InstanceIds=[n["InstanceId"]]); window(False)
         print("The new server is off. Run undo again to remove it."); return
