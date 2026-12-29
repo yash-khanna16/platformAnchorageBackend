@@ -15,8 +15,9 @@ function shortNameOf(guest: Guest, list: DayList): string {
 
 function readMeal(list: DayList, meal: Meal, at: number) {
   const span = list.times[meal];
-  // Before the desk has told the kitchen, the list can still change.
-  const ready = !!list.told[meal] || (!!span && at >= span.from);
+  // Before the desk has told the kitchen, the list can still change. A meal that is not served
+  // today has nothing to tell, but somebody can still have a plate.
+  const ready = !span || at >= span.from || !!list.told[meal];
   const eaters = list.guests.filter((guest) => countOf(guest.meals[meal]) > 0);
   const extras = list.extras[meal];
   const people = [
@@ -40,11 +41,12 @@ export async function readToday(at = Date.now()) {
   const day = now?.day ?? dayOf(at);
   const list = await readDay(day, at);
   const weekday = new Date(day).toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" });
-  return { day, date: `${weekday} ${shortDay(day)}`, now: now?.meal ?? null, meals: MEALS.map((meal) => readMeal(list, meal, at)) };
+  return { at, day, date: `${weekday} ${shortDay(day)}`, now: now?.meal ?? null, meals: MEALS.map((meal) => readMeal(list, meal, at)) };
 }
 
-// `ago`: seconds since the tap. The caretaker's phone keeps ticks while it has no internet.
-export type LateTick = { meal: Meal; id: string; came: boolean; ago: number };
+// `at`: the time of the tap by this server's clock, which the list brings along. The caretaker's
+// phone keeps ticks while it has no internet, and a slow line must not change their order.
+export type LateTick = { meal: Meal; id: string; came: boolean; at: number };
 
 export async function saveTicks(day: string, ticks: LateTick[], by: string) {
   const now = Date.now();
@@ -52,11 +54,11 @@ export async function saveTicks(day: string, ticks: LateTick[], by: string) {
     await withTransaction(async (db) => {
       await takeTurns(day, db);
       const list = await readDay(day, now, db);
-      for (const { meal, id, came, ago } of ticks) {
+      for (const { meal, id, came, at } of ticks) {
         const booking_id = id === EXTRA ? EXTRA : list.guests.find((guest) => personKey(guest) === id)?.booking_id;
         const opened = (list.times[meal]?.from ?? 0) - OPENS_BEFORE;
-        const at = new Date(Math.min(now, Math.max(now - ago * 1000, opened)));
-        if (booking_id) await tick(list, meal, booking_id, { came, at, by }, db);
+        const tapped = new Date(Math.min(now, Math.max(at, opened)));
+        if (booking_id) await tick(list, meal, booking_id, { came, at: tapped, by }, db);
       }
     });
     tellStaffMealsChanged();

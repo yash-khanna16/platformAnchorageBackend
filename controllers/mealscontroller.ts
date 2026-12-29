@@ -77,8 +77,8 @@ export const today = answer(() => readToday());
 export const ticks = answer((req: Request, res: Response) => {
   const { id, name } = res.locals.caretaker;
   const read = (one: any): LateTick => {
-    if (typeof one?.ago !== "number" || !(one.ago >= 0)) throw new BadInput("The time of the tick is missing.");
-    return { meal: mealIn(one?.meal), id: text(one?.id, "The guest"), came: yesOrNo(one?.came, "The tick"), ago: one.ago };
+    if (!Number.isFinite(one?.at)) throw new BadInput("The time of the tick is missing.");
+    return { meal: mealIn(one?.meal), id: text(one?.id, "The guest"), came: yesOrNo(one?.came, "The tick"), at: one.at };
   };
   return saveTicks(dayIn(req.body?.day), listOf(req.body?.ticks, "The ticks", read), `${name} (caretaker ${id})`);
 });
