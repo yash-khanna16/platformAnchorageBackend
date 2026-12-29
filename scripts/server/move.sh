@@ -61,8 +61,9 @@ show() {
   echo "server $(code http://localhost:8000/), staff $(code http://localhost:3000/admin/login 20), guest $(code 'http://localhost:3001/home?room=check' 20), menu $(curl -s -m 20 -H 'room: check' http://localhost:8000/api/ordering/menu | head -c 16)..."
   [ ! -f $READING ] || echo "disk: $(cat $READING)"
 }
-quiet_time() {   # the daily jobs run at 5:30 am and pm in India, on the clock of the server app
+quiet_time() {   # the clock of the server app: daily jobs at 5:30 am and pm in India, welcome emails mostly at full and half hours
   local m=$(( ( $(date -u +%-H) * 60 + $(date -u +%-M) ) % 720 )); [ $m -ge 15 ] && [ $m -le 705 ] || stop "the daily jobs run around now. Please wait half an hour."
+  [ $((m % 30)) -ge 1 ] && [ $((m % 30)) -le 28 ] || stop "an email may be due at the full or half hour. Please wait two minutes."
 }
 OTHER="${2:-}"
 case "${1:-}" in ready|take|give) [[ "$OTHER" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "the private address of the other machine is missing." ;; esac
