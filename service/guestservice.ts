@@ -6,11 +6,10 @@ import {
   addBooking,
   fetchAvailRooms,
   fetchThisRooms,
-  findGuest,
+  findGuestAnyCase,
   fetchAllRooms,
   removeBooking,
   findConflict,
-  editGuest,
   findInstantRoom,
   newRoom,
   fetchRoom,
@@ -36,17 +35,22 @@ import {
   fetchAllFeedbackModel,
   fetchGuests,
   upsertGuest,
+  lockRoom,
+  lockBooking,
+  leavePastMeals,
+  moveOpenOrders,
 } from "../models/guestmodel";
+import { readFollowUps } from "./ordering/lowratings";
 import { deleteMovementByBookingIdService } from "./movementservice";
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
+import { withTransaction } from "../db";
+import { tellStaffOrdersChanged } from "../socket";
 import { priorityQueue } from "./priorityqueue";
-import { fillWelcomeText } from "./ordering/mail";
-import { resolve } from "path";
-import { error } from "console";
+import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 
 dotenv.config();
 
@@ -157,24 +161,17 @@ export function addGuests(guestData: {
   guestId: string;
 }): Promise<any> {
   return new Promise(async (resolve, reject) => {
-    const isGuest = await findGuest(guestData.guestEmail);
-    if (isGuest.rows.length === 0) {
-      addGuestData(guestData)
-        .then((results) => {
-          resolve(results.rows);
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("internal server error");
-        });
-    } else {
-      try {
-        const results = await editGuest(guestData);
-        resolve(results.rows)
+    try {
+      const isGuest = await findGuestAnyCase(guestData.guestEmail);
+      if (isGuest.rows.length > 0) {
+        reject("Email already present");
+        return;
       }
-      catch (error) {
-        console.log("Error updating guest data:", error);
-      }
+      const results = await addGuestData(guestData);
+      resolve(results.rows);
+    } catch (error) {
+      console.log(error);
+      reject("internal server error");
     }
   });
 }
@@ -210,77 +207,70 @@ export function addBookingData(bookingData: {
   guestId: string;
 }): Promise<any> {
   return new Promise(async (resolve, reject) => {
-    bookingData.checkin = new Date(bookingData.checkin);
-    bookingData.checkout = new Date(bookingData.checkout);
-    if (bookingData.email.length === 0) {
-      let auxEmail = uuidv4();
-      auxEmail = `${auxEmail}@chotahaathi.com`;
-      bookingData.email = auxEmail;
-    }
-    const checkData = {
-      checkin: bookingData.checkin,
-      checkout: bookingData.checkout,
-      room: bookingData.room,
-    };
-    const booking_id = uuidv4();
-    const conflicts: BookingData[] = await findConflictEntries(checkData);
-    const newBookingData = { ...bookingData, booking_id: booking_id }
-    conflicts.forEach((conflict) => {
-      conflict.checkin = convertUTCToIST(conflict.checkin);
-      conflict.checkout = convertUTCToIST(conflict.checkout);
-    });
-
-    newBookingData.checkin = convertUTCToIST(bookingData.checkin);
-    newBookingData.checkout = convertUTCToIST(bookingData.checkout);
-
-
-    const timeline = generateTimeline(newBookingData, conflicts);
-    // console.log("timeline",timeline);
-    let overBooking = 0;
-    timeline.forEach((entry) => {
-      console.log(entry);
-      if (
-        entry.occupancy !== '0-PLE OCCUPANCY' &&
-        entry.occupancy !== 'SINGLE OCCUPANCY' &&
-        entry.occupancy !== 'DOUBLE OCCUPANCY' &&
-        entry.occupancy !== 'TRIPLE OCCUPANCY' &&
-        entry.occupancy !== 'QUADRUPLE OCCUPANCY'
-      ) {
-        overBooking++;
+    try {
+      bookingData.checkin = new Date(bookingData.checkin);
+      bookingData.checkout = new Date(bookingData.checkout);
+      if (!bookingData.room?.trim()) throw new BookingRefused("Please choose a room.");
+      if (bookingData.email.length === 0) {
+        bookingData.email = `${uuidv4()}@chotahaathi.com`;
       }
-    });
-    if (overBooking === 0) {
-      // The guest's details are saved on the booking itself (see addBooking),
-      // so reusing an email never changes another booking's name/vessel/etc.
-      // The shared guests row for the email is only created or refreshed.
-      try {
-        await upsertGuest(bookingData);
-      } catch (error) {
-        console.log(error);
-        reject("internal server error");
-        return;
-      }
-      const bookingDataWithId = { ...bookingData, booking_id };
+      const booking = { ...bookingData, booking_id: uuidv4() };
 
-      addBooking(bookingDataWithId)
-        .then((results) => {
-          priorityQueue.enqueue(bookingDataWithId);
-
-          resolve("Booking added suceessfull");
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("internal server error");
-        });
-    } else {
-
-      reject("room unavailable");
-      return;
+      await withTransaction(async (client) => {
+        await lockRoom(booking.room, client);
+        const others = (await findConflict(booking, client)).rows;
+        if (others.some((other: any) => isSameBooking(booking, other))) {
+          throw new BookingRefused("This guest is already booked in this room for the same time. For another guest, change the name.");
+        }
+        if (roomIsFull(booking, others)) {
+          throw new BookingRefused("This room is already booked for the given period of time");
+        }
+        // The guest's details are saved on the booking itself (see addBooking),
+        // so reusing an email never changes another booking's name/vessel/etc.
+        // The shared guests row for the email is only created or refreshed.
+        await upsertGuest(booking, client);
+        await addBooking(booking, client);
+      });
+      priorityQueue.enqueue(booking);
+      resolve("Booking added suceessfull");
+    } catch (error) {
+      if (!(error instanceof BookingRefused)) console.log(error);
+      reject(error);
     }
   });
 }
 
-export function editBookingData(bookingData: {
+// Said to the staff member as it is.
+export class BookingRefused extends Error {}
+
+type Stay = { checkin: Date; checkout: Date };
+
+const GUESTS_PER_ROOM = 4;
+
+const isThere = (stay: Stay, time: Date) => stay.checkin <= time && stay.checkout > time;
+
+// Whether the room would hold too many guests at any moment of the stay. `before` is the stay as it
+// was until now: that time belongs to the guest already, so only the added time is checked.
+function roomIsFull(stay: Stay, others: Stay[], before?: Stay): boolean {
+  const arrivals = [stay, ...others].map((other) => other.checkin);
+  if (before) arrivals.push(before.checkout);
+  return arrivals
+    .filter((time) => isThere(stay, time) && !(before && isThere(before, time)))
+    .some((time) => others.filter((other) => isThere(other, time)).length >= GUESTS_PER_ROOM);
+}
+
+// "Book Now" pressed twice, or a second time because the first answer got lost.
+function isSameBooking(a: any, b: any): boolean {
+  const text = (value: any) => String(value ?? "").trim().toLowerCase();
+  return (
+    a.checkin.getTime() === b.checkin.getTime() &&
+    a.checkout.getTime() === b.checkout.getTime() &&
+    text(a.name) === text(b.name) &&
+    text(a.phone) === text(b.phone)
+  );
+}
+
+export async function editBookingData(bookingData: {
   bookingId: string;
   checkin: Date;
   checkout: Date;
@@ -298,188 +288,58 @@ export function editBookingData(bookingData: {
   breakfast: number;
   originalEmail: string;
   guestId: string;
-}) {
-  return new Promise(async (resolve, reject) => {
-    try {
-      bookingData.checkin = new Date(bookingData.checkin);
-      bookingData.checkout = new Date(bookingData.checkout);
-      const guestData = await fetchBookingByBookingId(bookingData.bookingId);
-      const editedBooking = { ...bookingData, booking_id: bookingData.bookingId };
-      if (bookingData.room !== guestData.rows[0].room) {
-        const currentTime = new Date();
-        if (currentTime < bookingData.checkin) {
-          await editGuestData(bookingData, bookingData.room);
-          updateWelcomeEmail(editedBooking, guestData.rows[0].guest_email);
-        }
-        else {
-          // The seconds in this check-out tell the bookings charts that the guest only changed rooms (see models/staysSql.ts).
-          await editGuestData({ ...bookingData, checkout: currentTime }, guestData.rows[0].room);
-          await addBooking({ booking_id: uuidv4(), checkin: currentTime, checkout: bookingData.checkout, email: bookingData.email, meal_veg: bookingData.meal_veg, meal_non_veg: bookingData.meal_non_veg, remarks: bookingData.remarks, additional: bookingData.additional, room: bookingData.room, breakfast: bookingData.breakfast, name: bookingData.name, phone: bookingData.phone, company: bookingData.company, vessel: bookingData.vessel, rank: bookingData.rank, guestId: bookingData.guestId })
-        }
-        resolve("Details Updated");
-        return;
-      }
-      else {
-        const conflicts: BookingData[] = await findConflictEntries({
-          room: bookingData.room,
-          checkin: bookingData.checkin,
-          checkout: bookingData.checkout,
-        });
-        const newBookingData = { booking_id: bookingData.bookingId, checkin: bookingData.checkin, checkout: bookingData.checkout, email: bookingData.email, meal_veg: bookingData.meal_veg, meal_non_veg: bookingData.meal_non_veg, remarks: bookingData.remarks, additional: bookingData.additional, room: bookingData.room, breakfast: bookingData.breakfast, name: bookingData.name, company: bookingData.company, phone: bookingData.phone, vessel: bookingData.vessel, rank: bookingData.rank }
-        conflicts.forEach((conflict) => {
-          conflict.checkin = convertUTCToIST(conflict.checkin);
-          conflict.checkout = convertUTCToIST(conflict.checkout);
-        });
-        newBookingData.checkin = convertUTCToIST(bookingData.checkin);
-        newBookingData.checkout = convertUTCToIST(bookingData.checkout);
-        const timeline = generateTimeline(newBookingData, conflicts);
-        let overBooking = 0;
-        timeline.forEach((entry) => {
-          if (
-            entry.occupancy !== '0-PLE OCCUPANCY' &&
-            entry.occupancy !== 'SINGLE OCCUPANCY' &&
-            entry.occupancy !== 'DOUBLE OCCUPANCY' &&
-            entry.occupancy !== 'TRIPLE OCCUPANCY' &&
-            entry.occupancy !== 'QUADRUPLE OCCUPANCY'
-          ) {
-            overBooking++;
-          }
-        });
-        if (overBooking === 0) {
-          await editGuestData(bookingData, bookingData.room);
-          updateWelcomeEmail(editedBooking, guestData.rows[0].guest_email);
-          resolve("Details Updated");
-          return;
-        }
-        else {
-          reject("room is booked for the given range can't change the checkout date");
-          return;
-        }
-      }
+  // The room the form was opened with. Older pages don't send it.
+  originalRoom?: string;
+  // The desk was warned that the new room is full for some of the time, and moves the guest anyway.
+  fullRoomAccepted?: boolean;
+}): Promise<void> {
+  bookingData.checkin = new Date(bookingData.checkin);
+  bookingData.checkout = new Date(bookingData.checkout);
+  const now = new Date();
+  let previousEmail: string | null = null;
+  let changedRooms = false;
+  let ordersMoved = false;
+
+  await withTransaction(async (client) => {
+    const stored = (await lockBooking(bookingData.bookingId, client)).rows[0];
+    if (!stored) {
+      const left = (await fetchBookingByBookingId(bookingData.bookingId)).rows.length > 0;
+      throw new BookingRefused(
+        left
+          ? "This stay is over and is now in Check Logs. Please make a new booking."
+          : "This booking is not there any more. Please reload the page."
+      );
     }
-    catch (error) {
-      reject("error editing guest data");
-      return;
+    if (bookingData.originalRoom && bookingData.originalRoom !== stored.room) {
+      throw new BookingRefused(`This guest is in room ${stored.room} by now. Please reload the page.`);
+    }
+    previousEmail = stored.guest_email;
+    const newRoom = bookingData.room !== stored.room;
+    changedRooms = newRoom && stored.checkin <= now && bookingData.checkin <= now && bookingData.checkout > now;
+
+    await lockRoom(bookingData.room, client);
+    const stay = { room: bookingData.room, checkin: changedRooms ? now : bookingData.checkin, checkout: bookingData.checkout };
+    const others = (await findConflict(stay, client)).rows.filter((other: any) => other.booking_id !== bookingData.bookingId);
+    const accepted = newRoom && bookingData.fullRoomAccepted === true;
+    if (!accepted && roomIsFull(stay, others, newRoom ? undefined : stored)) {
+      throw new BookingRefused("Four guests already share this room for some of this time.");
     }
 
-
-
-    // console.log(overBooking);
-    // if (overBooking === 0) {
-
-    //   editBooking(bookingData)
-    //     .then(async (results) => {
-    //       try {
-    //         if (bookingData.originalEmail === bookingData.email) {
-    //           const guestData = {
-    //             guestEmail: bookingData.email,
-    //             guestName: bookingData.name,
-    //             guestPhone: bookingData.phone,
-    //             guestCompany: bookingData.company,
-    //             guestVessel: bookingData.vessel,
-    //             guestRank: bookingData.rank,
-    //             guestId: bookingData.guestId,
-    //           };
-    //           await editGuest(guestData);
-    //           const newOriginalCheckin = new Date(originalCheckin.rows[0].checkin);
-
-    //           if (newOriginalCheckin.toISOString() !== bookingData.checkin.toISOString()) {
-    //             const queueBooking = {
-    //               checkin: bookingData.checkin,
-    //               checkout: bookingData.checkout,
-    //               email: bookingData.email,
-    //               meal_veg: bookingData.meal_veg,
-    //               meal_non_veg: bookingData.meal_non_veg,
-    //               remarks: bookingData.remarks,
-    //               additional: bookingData.additional,
-    //               room: bookingData.room,
-    //               name: bookingData.name,
-    //               phone: bookingData.phone,
-    //               company: bookingData.company,
-    //               vessel: bookingData.vessel,
-    //               rank: bookingData.rank,
-    //               breakfast: bookingData.breakfast,
-    //               booking_id: bookingData.bookingId,
-    //             };
-    //             priorityQueue.removeById(bookingData.bookingId);
-    //             priorityQueue.enqueue(queueBooking);
-    //             priorityQueue.getAllEntries();
-    //           }
-    //           resolve("successfully editted");
-    //         } else {
-    //           const isGuest = await findGuest(bookingData.email);
-    //           if (isGuest.rows.length === 0) {
-    //             try {
-    //               const guestData = {
-    //                 guestEmail: bookingData.email,
-    //                 guestName: bookingData.name,
-    //                 guestPhone: bookingData.phone,
-    //                 guestCompany: bookingData.company,
-    //                 guestVessel: bookingData.vessel,
-    //                 guestRank: bookingData.rank,
-    //                 guestOrgEmail: bookingData.originalEmail,
-    //               };
-    //               await updateGuestEmail(guestData);
-    //               resolve("successfully editted");
-    //             } catch (error) {
-    //               console.log(error);
-    //               reject("internal server error");
-    //             }
-    //           } else {
-    //             const guestData = {
-    //               guestEmail: bookingData.email,
-    //               guestName: bookingData.name,
-    //               guestPhone: bookingData.phone,
-    //               guestCompany: bookingData.company,
-    //               guestVessel: bookingData.vessel,
-    //               guestRank: bookingData.rank,
-    //               guestId: bookingData.guestId,
-    //             };
-    //             await editGuest(guestData);
-    //             await deleteGuest(bookingData.originalEmail);
-    //           }
-    //           const queueBooking = {
-    //             checkin: bookingData.checkin,
-    //             checkout: bookingData.checkout,
-    //             email: bookingData.email,
-    //             meal_veg: bookingData.meal_veg,
-    //             meal_non_veg: bookingData.meal_non_veg,
-    //             remarks: bookingData.remarks,
-    //             additional: bookingData.additional,
-    //             room: bookingData.room,
-    //             name: bookingData.name,
-    //             phone: bookingData.phone,
-    //             company: bookingData.company,
-    //             vessel: bookingData.vessel,
-    //             rank: bookingData.rank,
-    //             breakfast: bookingData.breakfast,
-    //             booking_id: bookingData.bookingId,
-    //           };
-    //           try {
-    //             priorityQueue.removeById(bookingData.bookingId);
-    //             priorityQueue.enqueue(queueBooking);
-    //             resolve("Edit booking successfull");
-    //           } catch {
-    //             priorityQueue.enqueue(queueBooking);
-    //             resolve("Edit booking successfull");
-    //           }
-    //           resolve("editted successfully");
-    //         }
-    //       } catch {
-    //         reject("Error changing the guest details");
-    //       }
-    //     })
-    //     .catch((error) => {
-    //       console.log(error);
-    //       reject("internal server error");
-    //     });
-    // } else {
-    //   reject("room is booked for the given range cant change the checkout date");
-    //   return;
-    // }
-    // }
-
+    // The stay goes on in the new room under the same number, so its orders, trips, ID photo and the
+    // guest's sign-in go along. The time in the old room becomes a booking of its own that ends now.
+    // The seconds in its check-out tell the bookings charts that the guest only changed rooms (see
+    // models/staysSql.ts).
+    await editGuestData({ ...bookingData, checkin: stay.checkin }, client);
+    if (changedRooms) {
+      const past = { ...bookingData, booking_id: uuidv4(), room: stored.room, checkout: now };
+      await addBooking(past, client);
+      await leavePastMeals(bookingData.bookingId, past.booking_id, client);
+      ordersMoved = await moveOpenOrders(bookingData.bookingId, bookingData.room, client);
+    }
   });
+
+  if (!changedRooms) updateWelcomeEmail({ ...bookingData, booking_id: bookingData.bookingId }, previousEmail);
+  if (ordersMoved) tellStaffOrdersChanged();
 }
 
 export async function fetchAvailableRooms(checkData: {
@@ -565,6 +425,11 @@ export async function fetchMigrationRooms(
             room: currentRoom.room,
             max_people: status,
             conflicts,
+            // The page warns before a guest is moved into this room.
+            full: roomIsFull(
+              formData,
+              conflicts.filter((other: any) => other.booking_id !== formData.booking_id)
+            ),
           };
         })
       )
@@ -620,14 +485,14 @@ export async function restoreWelcomeEmails() {
 }
 
 export async function triggerBooking(booking: BookingData) {
-  if (!booking.email.includes("@chotahaathi.com")) {
+  if (isRealEmail(booking.email)) {
     const result = await fetchEmailTemplate("welcome");
     let content: string = result.content;
     content = fillWelcomeText(content, booking);
     const subject = result.subject;
     const mailOptions = {
-      from: process.env.NODE_MAIL_FROM_EMAIL,
-      to: booking.email,
+      from: sender(process.env.NODE_MAIL_FROM_EMAIL),
+      to: booking.email.trim(),
       subject: subject,
       text: content,
     };
@@ -726,43 +591,29 @@ export function getInstantRoom(): Promise<any> {
   });
 }
 
-export function addNewRoom(room: string): Promise<any> {
-  return new Promise(async (resolve, reject) => {
-    const isRoom = await fetchRoom(room);
-    if (isRoom.rows.length === 1) {
-      try {
-        setIsActive(room);
-        resolve("Room added successfully");
-      } catch {
-        reject("server issue");
-      }
-    } else {
-      newRoom(room)
-        .then((results) => {
-          resolve("Room added successfully");
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("internal server error");
-        });
-    }
-  });
+export async function addNewRoom(name: string): Promise<string> {
+  const room = String(name ?? "").trim();
+  if (!room) throw new BookingRefused("Please enter a room number.");
+  const known = (await fetchRoom(room)).rows;
+  if (known.some((row) => row.active)) throw new BookingRefused("This room already exists.");
+  if (known.length > 0) await setIsActive(known[0].room);
+  else await newRoom(room);
+  return "Room added successfully";
 }
 
 export function removeRoom(room: string): Promise<any> {
   return new Promise(async (resolve, reject) => {
-    const isRoomvalid = await fetchRoomResv(room);
-    if (isRoomvalid.length >= 1) {
-      reject("no change");
-    } else {
-      hideRoom(room)
-        .then((results) => {
-          resolve("Room deleted successfully");
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("internal server error");
-        });
+    try {
+      const bookings = await fetchRoomResv(room);
+      if (bookings.some((booking) => booking.checkout > new Date())) {
+        reject("no change");
+        return;
+      }
+      await hideRoom(room);
+      resolve("Room deleted successfully");
+    } catch (error) {
+      console.log(error);
+      reject("internal server error");
     }
   });
 }
@@ -1031,32 +882,35 @@ export function addAuditLogs(auditData: { user: string; endpoint: string }): Pro
     }
   });
 }
+export class WrongPassword extends Error {}
+
 export async function getAuditLogs(auditData: { password: string; id: string; endpoint: string }): Promise<any> {
   try {
 
     const time = new Date();
-    const adminData = await fetchAdminByPassword(auditData.password);
+    // An empty password is nobody's, even if a login has none saved.
+    const adminData = auditData.password ? await fetchAdminByPassword(auditData.password) : [];
     if (adminData.length === 0) {
-      throw new Error("Invalid password");
+      throw new WrongPassword();
     }
     const auditId = uuidv4();
     const user = adminData[0].email;
     let newAuditData: any = { ...auditData, user, auditId, time, name: "", phone: "" };
 
-    if (auditData.endpoint === "api/admin/deleteBooking") {
+    if (auditData.endpoint === "/api/admin/deleteBooking") {
       const bookingData = await fetchBookingDetails(auditData.id);
-      newAuditData.name = bookingData[0].name;
-      newAuditData.phone = bookingData[0].phone;
+      newAuditData.name = bookingData[0]?.name ?? "";
+      newAuditData.phone = bookingData[0]?.phone ?? "";
     } else if (auditData.endpoint === "/api/movement/deletePassengerFromMovement") {
       const passengerData = await fetchPassengerDetails(auditData.id);
-      if (passengerData[0].booking_id === null) {
+      if (!passengerData[0]?.booking_id) {
         const externalPassengerData = await fetchExternalPassengerDetails(auditData.id);
-        newAuditData.name = externalPassengerData[0].name;
-        newAuditData.phone = externalPassengerData[0].phone;
+        newAuditData.name = externalPassengerData[0]?.name ?? "";
+        newAuditData.phone = externalPassengerData[0]?.phone ?? "";
       } else {
         const bookingData = await fetchBookingDetails(passengerData[0].booking_id);
-        newAuditData.name = bookingData[0].name;
-        newAuditData.phone = bookingData[0].phone;
+        newAuditData.name = bookingData[0]?.name ?? "";
+        newAuditData.phone = bookingData[0]?.phone ?? "";
       }
     } else if (auditData.endpoint === "/api/movement/deleteMovementFromMovementId") {
       const movementData = await fetchMovementDetails(auditData.id);
@@ -1068,6 +922,7 @@ export async function getAuditLogs(auditData: { password: string; id: string; en
     const results = await addAuditLogsModal(newAuditData);
     return results;
   } catch (error) {
+    if (error instanceof WrongPassword) throw error;
     console.error(error);
     throw new Error("Internal server error");
   }
@@ -1085,17 +940,10 @@ export function getAuditLogsService(): Promise<any> {
       });
   });
 }
-export function fetchAllFeedbackService(): Promise<any> {
-  return new Promise(async (resolve, reject) => {
-    fetchAllFeedbackModel()
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log(error);
-        reject("internal server error");
-      });
-  });
+// Each low rating also says whether staff have followed it up.
+export async function fetchAllFeedbackService(): Promise<any> {
+  const [feedbacks, followUps] = await Promise.all([fetchAllFeedbackModel(), readFollowUps()]);
+  return feedbacks.map((feedback: any) => ({ ...feedback, follow_up: feedback.rating >= 1 && feedback.rating <= 3 ? followUps.get(feedback.rated) ?? null : null }));
 }
 export function fetchAllRoomsService(): Promise<any> {
   return new Promise(async (resolve, reject) => {

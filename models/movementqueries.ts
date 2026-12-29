@@ -57,11 +57,12 @@ ORDER BY m.movement_id, passenger_name;
 `;
 
 
+// "default" stands for a driver or car that is not chosen yet, so it is never taken.
 export const checkConflictQuery = `
 SELECT *
 FROM movement
 WHERE
-    (driver = $1 OR car_number = $2)
+    ((driver = $1 AND driver <> 'default') OR (car_number = $2 AND car_number <> 'default'))
     AND
     (
     ($3 <= pickup_time AND $4 >= pickup_time) OR
@@ -69,6 +70,16 @@ WHERE
     ($3 >= pickup_time AND $4 <= return_time) OR
     ($3 <= pickup_time AND $4 >= return_time) 
     )
+`;
+
+// The trips that clash with a saved trip.
+export const fetchClashesQuery = `
+SELECT other.movement_id
+FROM movement trip
+JOIN movement other ON other.movement_id <> trip.movement_id
+    AND ((other.driver = trip.driver AND other.driver <> 'default') OR (other.car_number = trip.car_number AND other.car_number <> 'default'))
+    AND other.pickup_time <= trip.return_time AND other.return_time >= trip.pickup_time
+WHERE trip.movement_id = $1
 `;
 
 export const fetchAvailableCarsQuery = `

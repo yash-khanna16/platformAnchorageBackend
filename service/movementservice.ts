@@ -1,5 +1,5 @@
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
-import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
+import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchClashesModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
 import { convertUTCToIST } from "./guestservice";
 
 export async function fetchMovementService() {
@@ -65,82 +65,26 @@ export async function fetchEachPassengerService() {
 }
 
 export async function addMovementService(details: movementDetailsType) {
-  return new Promise((resolve, reject) => {
-    details.pickup_time = new Date(details.pickup_time).toISOString();
-    details.return_time = new Date(details.return_time).toISOString();
-    
-    if (!(details.driver === "default" || details.car_number === "default")) {
-      checkConflict(details.driver, details.car_number, details.pickup_time, details.return_time)
-        .then((conflict) => {
-          
-          if (conflict.rows.length > 0) {
-            resolve({ message: "This driver or car already has a trip at that time. Please choose another one." });
-          } else {
-            addMovementModel(details)
-              .then((results) => {
-                resolve(results);
-              })
-              .catch((error) => {
-                console.log(error);
-                reject("Internal Server Error");
-              });
-          }
-        })
-        .catch((error) => {
-          console.log("Error fetching conflict ", error);
-          reject("Error fetching conflict");
-        });
-    } else {
-      addMovementModel(details)
-        .then((results) => {
-          resolve(results);
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("Internal Server Error");
-        });
-    }
-  });
+  details.pickup_time = new Date(details.pickup_time).toISOString();
+  details.return_time = new Date(details.return_time).toISOString();
+  const clashes = (await checkConflict(details.driver, details.car_number, details.pickup_time, details.return_time)).rows;
+  if (clashes.length > 0) {
+    return { message: "This driver or car already has a trip at that time. Please choose another one." };
+  }
+  return addMovementModel(details);
 }
 
 export async function editMovementService(details: editMovementDetailsType) {
-  return new Promise((resolve, reject) => {
-    details.pickup_time = new Date(details.pickup_time).toISOString();
-    details.return_time = new Date(details.return_time).toISOString();
-
-    if (!(details.driver === "default" || details.car_number === "default")) {
-      checkConflict(details.driver, details.car_number, details.pickup_time, details.return_time)
-        .then((conflict) => {
-          let conflicts = conflict.rows.filter((row:any)=> (row.movement_id !== details.movement_id))
-          
-          if (conflicts.length > 0) {
-            resolve({message: "Conflicting Movements!", conflicts: conflicts});
-          } else {
-            editMovementModel(details)
-              .then((results) => {
-                resolve(results);
-              })
-              .catch((error) => {
-                console.log(error);
-                reject("Internal Server Error");
-              });
-          }
-        })
-        .catch((error) => {
-          console.log("Error fetching conflict ", error);
-          reject("Error fetching conflict");
-        });
-    } else {
-      editMovementModel(details)
-        .then((results) => {
-          resolve(results);
-        })
-        .catch((error) => {
-          console.log(error);
-          reject("Internal Server Error");
-        });
-    }
-  })
+  details.pickup_time = new Date(details.pickup_time).toISOString();
+  details.return_time = new Date(details.return_time).toISOString();
+  // A clash that was there before must not stop a new remark or passenger, so only new ones count.
+  const before = (await fetchClashesModel(details.movement_id)).rows.map((row: any) => row.movement_id);
+  const conflicts = (await checkConflict(details.driver, details.car_number, details.pickup_time, details.return_time)).rows
+    .filter((row: any) => row.movement_id !== details.movement_id && !before.includes(row.movement_id));
+  if (conflicts.length > 0) {
+    return { message: "Conflicting Movements!", conflicts };
+  }
+  return editMovementModel(details);
 }
 export async function fetchAvailableCarsService(pickup_time: string, return_time: string) {
   return new Promise((resolve, reject) => {

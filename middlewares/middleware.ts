@@ -3,7 +3,7 @@ import { NextFunction, Request, Response } from "express";
 import dotenv from "dotenv";
 import jwt from "jsonwebtoken";
 import { decode } from "punycode";
-import { addAuditLogs, getAuditLogs } from "../service/guestservice";
+import { addAuditLogs, getAuditLogs, WrongPassword } from "../service/guestservice";
 
 dotenv.config();
 
@@ -44,46 +44,42 @@ export async function verifyAdmin(req: Request, res: Response, next: NextFunctio
       "/fetchAllCouponsAdmin",
       "/getBookingDetailsForRoom",
       "/fetchOrderingSettings",
+      "/countLowRatings", // every open staff page asks once a minute
     ];
-    const skipAuditLogUrls = [
-      "/deleteBooking",
-      "/deleteMovementFromMovementId",
-      "/deletePassengerFromMovement",
-    ];
+    // These write their own line, see askDeletePassword.
+    const logsItself = ["/deleteBooking", "/deletePassengerFromMovement", "/deleteMovementFromMovementId"];
 
-    if (!skipAuditLog.includes(req.url)) {
-      if (!skipAuditLogUrls.includes(req.url)) {
-        await addAuditLogs({
-          user: decoded.email,
-          endpoint: req.originalUrl,
-        });
-      } else {
-        if (req.url === "/deleteBooking") {
-          await getAuditLogs({
-            password: req.headers.password as string,
-            id: req.headers.bookingid as string,
-            endpoint: req.originalUrl,
-          });
-        } else if (req.url === "/deletePassengerFromMovement") {
-          await getAuditLogs({
-            password: req.headers.password as string,
-            id: req.headers.passengerid as string,
-            endpoint: req.originalUrl,
-          });
-        } else {
-          await getAuditLogs({
-            password: req.headers.password as string,
-            id: req.headers.movementid as string,
-            endpoint: req.originalUrl,
-          });
-        }
-      }
+    if (!skipAuditLog.includes(req.url) && !logsItself.includes(req.url)) {
+      await addAuditLogs({
+        user: decoded.email,
+        endpoint: req.originalUrl,
+      });
     }
     next();
   } catch (error) {
     console.error("Invalid Token:", error);
     res.status(400).send({ message: "Invalid Token" });
   }
+}
+
+// Belongs to a route that deletes, after verifyAdmin. Asks for the delete password and logs who it
+// belongs to. `idHeader` names what is being deleted.
+export function askDeletePassword(endpoint: string, idHeader: string) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await getAuditLogs({
+        password: req.headers.password as string,
+        id: req.headers[idHeader] as string,
+        endpoint,
+      });
+    } catch (error) {
+      if (error instanceof WrongPassword) {
+        return res.status(400).send({ message: "Wrong password" });
+      }
+      return res.status(500).send({ message: "Something went wrong, Please try again!" });
+    }
+    next();
+  };
 }
 
 // Use after verifyAdmin.

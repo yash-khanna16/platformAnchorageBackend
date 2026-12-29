@@ -1,4 +1,6 @@
 import { Request, Response } from "express";
+import { staffFromToken } from "../middlewares/stafftoken";
+import { countOpenLowRatings, markFollowedUp, ratedFrom } from "../service/ordering/lowratings";
 import AWS from "aws-sdk";
 import {
   getGuests,
@@ -26,6 +28,7 @@ import {
   fetchAllFeedbackService,
   fetchMigrationRooms,
   fetchAllRoomsService,
+  BookingRefused,
 } from "../service/guestservice";
 
 export const getAllGuests = (req: Request, res: Response): void => {
@@ -72,10 +75,10 @@ export const loginAdmin = (req: Request, res: Response): void => {
       })
       .catch((error) => {
         console.log(error);
-        if (error === "Admin not found") {
-          res.status(401).send({ message: "Email ID Not found" });
-        } else if ((error = "Incorrect password")) res.status(402).send({ message: error });
-        else {
+        // The same words for both, so that nobody can find out who has a login.
+        if (error === "Admin not found" || error === "Incorrect password") {
+          res.status(401).send({ message: "Wrong email or password" });
+        } else {
           res.status(500).send({ message: "internal server error" });
         }
       });
@@ -130,10 +133,8 @@ export const addBooking = (req: Request, res: Response): void => {
         res.status(200).send({ message: results });
       })
       .catch((error) => {
-        if (error === "room unavailable") {
-          res
-            .status(401)
-            .send({ message: "This room is already booked for the given period of time" });
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
         } else {
           res.status(500).send({ message: "internal server error" });
         }
@@ -153,11 +154,10 @@ export const editBooking = (req: Request, res: Response): void => {
         res.status(200).send({ message: "Edited Successfully!" });
       })
       .catch((error) => {
-        if (error === "room is booked for the given range can't change the checkout date") {
-          res.status(401).send({ message: "Room not available for the given checkout" });
-        } else if (error === "Error changing the guest details") {
-          res.status(402).send({ message: error });
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
         } else {
+          console.log(error);
           res.status(500).send({ message: "internal server error" });
         }
       });
@@ -254,7 +254,12 @@ export const addRoom = (req: Request, res: Response): void => {
         res.status(200).send({ message: "Room added successfully" });
       })
       .catch((error) => {
-        res.status(500).send("internal server error");
+        if (error instanceof BookingRefused) {
+          res.status(401).send({ message: error.message });
+          return;
+        }
+        console.log(error);
+        res.status(500).send({ message: "internal server error" });
       });
   } catch (error) {
     res.status(400).send({ message: "There is some error encountered!" });
@@ -402,14 +407,28 @@ export const getAuditLogs = async (req: Request, res: Response) => {
 
 export const fetchAllFeedback = async (req: Request, res: Response) => {
   try {
-    fetchAllFeedbackService()
-      .then((result) => {
-        res.status(200).send(result);
-      })
-      .catch((error) => {
-        res.status(500).send({ message: "Internal Server Error" });
-      });
+    res.status(200).send(await fetchAllFeedbackService());
   } catch (error) {
+    console.error("Error fetching feedback:", error);
+    res.status(500).send({ message: "Something went wrong, Please try again!" });
+  }
+};
+export const countLowRatings = async (req: Request, res: Response) => {
+  try {
+    res.status(200).send({ open: await countOpenLowRatings() });
+  } catch (error) {
+    console.error("Error counting low ratings:", error);
+    res.status(500).send({ message: "Something went wrong, Please try again!" });
+  }
+};
+export const followUpLowRating = async (req: Request, res: Response) => {
+  const rated = ratedFrom(req.body?.rated);
+  if (!rated || typeof req.body.done !== "boolean") return res.status(400).send({ message: "Something went wrong, Please try again!" });
+  try {
+    const found = await markFollowedUp(rated, req.body.done, staffFromToken(req.headers.token)?.email ?? "");
+    res.status(found ? 200 : 404).send({ message: found ? "Saved" : "This rating is no longer there." });
+  } catch (error) {
+    console.error("Error marking a low rating:", error);
     res.status(500).send({ message: "Something went wrong, Please try again!" });
   }
 };

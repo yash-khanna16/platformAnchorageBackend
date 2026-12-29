@@ -1,15 +1,5 @@
 import { guestCompany, guestDetailColumns, guestIdNumber, guestName, guestPhone, guestRank, guestVessel } from "./guestDetailsSql";
 
-export const fetchBookingFromRoomQuery = `SELECT *
-FROM bookings
-WHERE room = $1
-AND CURRENT_TIMESTAMP BETWEEN checkin AND checkout;
-`;
-
-export const updateOTPQuery = `UPDATE guests SET otp = $2, expiry= $3, tries = $4 where email = $1`;
-
-export const fetchOTPQuery = `SELECT otp, expiry, tries FROM guests where email=$1`;
-
 export const fetchAllItemsQuery = `SELECT * FROM items JOIN category ON items.category_id=category.category_id;`;
 
 export const addOrderQuery = `INSERT INTO orders (booking_id, room, remarks, created_at, status, discount, delay, platform_fee, gst, platform_fee_gst) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING order_id;`;
@@ -18,33 +8,6 @@ export const addOrderQuery = `INSERT INTO orders (booking_id, room, remarks, cre
 export const deleteOrderQuery = `DELETE FROM orders WHERE order_id = $1 AND ($2::text[] IS NULL OR status::text = ANY($2::text[])) RETURNING order_id`;
 
 export const deleteOrderDetailsQuery = `DELETE FROM order_details WHERE order_id = $1`;
-
-export const fetchOrderByBookingIdQuery = `
-  SELECT 
-    orders.order_id, 
-    orders.booking_id, 
-    orders.created_at, 
-    order_details.item_id, 
-    orders.status,
-    order_details.name, 
-    order_details.description, 
-    order_details.qty,
-    order_details.type,
-    order_details.price,
-    orders.rating,
-    orders.feedback,
-    order_details.category,
-    orders.discount,
-    orders.platform_fee,
-    orders.gst,
-    orders.platform_fee_gst
-  FROM
-    orders
-    JOIN order_details ON orders.order_id = order_details.order_id 
-  WHERE 
-    orders.booking_id = $1
-    ORDER BY created_at DESC;
-`;
 
 const ordersQuery = (where = "") => `
   SELECT 
@@ -79,19 +42,18 @@ export const updateItemQuery = `UPDATE items SET name = $1, description = $2, pr
 
 export const deleteItemQuery = `DELETE FROM items WHERE item_id=$1`;
 
-export const fetchBookingByEmailIdQuery = `SELECT *, ${guestDetailColumns("bookings", "guests")} FROM guests JOIN bookings ON bookings.guest_email = guests.email where guests.email=$1`;
-
 export const fetchBookingByBookingIdQuery = `SELECT *, ${guestDetailColumns("bookings", "guests")} FROM guests JOIN bookings ON bookings.guest_email = guests.email where bookings.booking_id=$1`;
 
 export const fetchAvailabilityOfItemsQuery = "SELECT item_id,name, available FROM items WHERE item_id = ANY($1::text[])";
 
 export const setDelayQuery = "UPDATE orders SET delay=$1 WHERE order_id=$2;";
 
-export const updateFeedbackQuery = "UPDATE orders SET rating = $1, feedback = $2 WHERE order_id=$3;";
-
 export const fetchFeedbackCOSQuery = `SELECT * FROM feedback where booking_id = $1;`;
 
-export const insertFeedbackCOSQuery = `INSERT INTO feedback (type, booking_id, rating, comment, last_modified) VALUES ($1,$2,$3,$4,$5);`;
+// Only for a stay that exists. The booking number comes from a link, so it can be anything.
+export const insertFeedbackCOSQuery = `INSERT INTO feedback (type, booking_id, rating, comment, last_modified)
+  SELECT $1::varchar, $2::varchar, $3::int, $4::varchar, $5::timestamptz
+  WHERE EXISTS (SELECT 1 FROM bookings WHERE booking_id = $2 UNION ALL SELECT 1 FROM logs WHERE booking_id = $2);`;
 
 export const fetchItemRestrictionQuery = `
 SELECT
@@ -248,18 +210,6 @@ LEFT JOIN
 ORDER BY 
   c.is_active DESC,
   c.code ASC;
-`;
-
-export const fetchAllCouponsQuery = `
-SELECT c.*
-FROM coupons c
-LEFT JOIN coupon_user_restriction cur ON c.coupon_id = cur.coupon_id
-WHERE c.is_active = true
-  AND (
-      (cur.is_allowed = true AND cur.user_email = $1)
-      OR cur.is_allowed IS NULL
-  )
-  ORDER BY c.start_date;
 `;
 
 export const fetchCouponDetailsQuery = `

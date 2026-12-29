@@ -100,9 +100,21 @@ AND (
 
 export const fetchGuest = "Select * from guests where email=$1";
 
+export const fetchGuestAnyCase = "SELECT * FROM guests WHERE LOWER(TRIM(email)) = LOWER(TRIM($1::varchar))";
+
+export const lockBookingQuery = "SELECT * FROM bookings WHERE booking_id = $1 FOR UPDATE";
+
+// After a room change: the meals before today were eaten during the time in the old room.
+export const leavePastMealsQuery = "UPDATE meals SET booking_id = $2 WHERE booking_id = $1 AND date < CURRENT_DATE";
+
+// After a room change: food that is still on its way goes to the new room.
+export const moveOpenOrdersQuery = "UPDATE orders SET room = $2 WHERE booking_id = $1 AND status IN ('Placed', 'Accepted')";
+
 export const fetchRooms = "Select * from rooms where active='true' ORDER BY room";
 
 export const deleteBooking = "DELETE from bookings where booking_id=$1";
+
+export const deleteMealsOfBooking = "DELETE FROM meals WHERE booking_id = $1";
 
 export const deleteGuestDetails = "DELETE from guests where email=$1";
 
@@ -150,7 +162,7 @@ export const findRoom =
 
 export const addRoom = "insert into rooms (room,active) values($1,'true')";
 
-export const getRoom = "select * from rooms where room = $1";
+export const getRoom = "SELECT * FROM rooms WHERE LOWER(TRIM(room)) = LOWER($1::varchar) ORDER BY active DESC";
 
 export const setActive = "update rooms set active='true' where room =$1";
 
@@ -201,16 +213,18 @@ export const fetchMealsByDateQuery = `
     FROM bookings AS b
     LEFT JOIN meals AS m ON b.booking_id = m.booking_id AND m.date = $1
     LEFT JOIN guests AS g ON b.guest_email = g.email
-    WHERE b.checkin::date <= $1::date AND b.checkout::date >= $1::date;`;
+    WHERE b.checkin::date <= $1::date AND b.checkout::date >= $1::date
+      -- on the day of a room change the guest is listed once, with the new room (the seconds: see staysSql.ts)
+      AND NOT (m.booking_id IS NULL AND EXTRACT(SECOND FROM b.checkout) > 0 AND b.checkout::date = $1::date);`;
 
 export const fetchMealsByBookingIdQuery = `SELECT * FROM meals where booking_id = $1 ORDER BY date`;
 
 export const fetchMealsByBookingIdAnDateQuery = `SELECT * FROM meals where booking_id = $1 AND date=$2::date`;
 
 export const fetchBookingLogsQuery = `
-SELECT logs.*, guests.*, ${guestDetailColumns("logs", "guests")}
+SELECT logs.*, guests.*, logs.guest_email AS email, ${guestDetailColumns("logs", "guests")}
 FROM logs
-JOIN guests ON guests.email = logs.guest_email`;
+LEFT JOIN guests ON guests.email = logs.guest_email`;
 
 export const addToAuditLogs = "insert into audit_logs(audit_id,time,author,api_call,name,phone)values($1,$2,$3,$4,$5,$6)";
 
@@ -229,21 +243,29 @@ export const fetchPassengerDetailsQuery = "SELECT * FROM passengers where passen
 
 export const fetchExternalPassengerDetailsQuery = "SELECT * FROM external_passenger where passenger_id=$1";
 
+// A stay can be in both tables for a while, with a small difference. Its rating is listed once.
+const eachStayOnce = `(
+  SELECT * FROM bookings
+  UNION ALL
+  SELECT * FROM logs WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE bookings.booking_id = logs.booking_id)
+)`;
+
+// Until 29 Dec 2026 a popup of the guest app saved 0 instead of the guest's stars, and lost the
+// comment too. Those rows say nothing about the stay.
 export const fetchAllFeedbackQuery = `
   SELECT 
     f.type, 
     ${guestName("b", "g")} AS name, 
     b.room, 
+    ${guestPhone("b", "g")} AS phone,
+    f.type || ':' || f.booking_id AS rated,
     f.rating, 
     f.comment, 
     f.last_modified  
   FROM feedback AS f 
-  JOIN (
-    SELECT * FROM bookings
-    UNION
-    SELECT * FROM logs
-  ) AS b ON f.booking_id = b.booking_id 
-  JOIN guests AS g ON b.guest_email = g.email
+  JOIN ${eachStayOnce} AS b ON f.booking_id = b.booking_id 
+  LEFT JOIN guests AS g ON b.guest_email = g.email
+  WHERE f.rating BETWEEN 1 AND 5
 `;
 
 
@@ -252,17 +274,15 @@ export const fetchAllOrderFeedbackQuery = `
     'order' AS type, 
     ${guestName("b", "g")} AS name, 
     o.room, 
+    ${guestPhone("b", "g")} AS phone,
+    'order:' || o.order_id AS rated,
     o.order_id, 
     o.rating, 
     o.feedback AS comment, 
     to_timestamp(o.created_at::bigint / 1000) AS last_modified 
   FROM orders AS o 
-  JOIN (
-    SELECT * FROM bookings
-    UNION
-    SELECT * FROM logs
-  ) AS b ON b.booking_id = o.booking_id 
-  JOIN guests AS g ON b.guest_email = g.email
+  JOIN ${eachStayOnce} AS b ON b.booking_id = o.booking_id 
+  LEFT JOIN guests AS g ON b.guest_email = g.email
   WHERE o.rating != -1
 `;
 

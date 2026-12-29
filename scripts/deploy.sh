@@ -106,6 +106,11 @@ done
 
 # Copy the live container's own settings, so nothing has to be typed again.
 "${D[@]}" inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -vE '^(PATH|NODE_VERSION|YARN_VERSION|HOME|HOSTNAME)=|^$' > "$SETTINGS"
+# A release can add or change one setting: ADD_SETTING="NAME=value" bash scripts/deploy.sh
+if [ -n "${ADD_SETTING:-}" ]; then
+  others="$(grep -v "^${ADD_SETTING%%=*}=" "$SETTINGS")"
+  printf '%s\n' "$others" "$ADD_SETTING" > "$SETTINGS"
+fi
 grep -qvE '^[A-Za-z_][A-Za-z0-9_]*=' "$SETTINGS" && give_up "one of the live settings is in a format this script cannot copy."
 grep -q '^DB_HOST=' "$SETTINGS" && grep -q '^JWT_SECRET_KEY=' "$SETTINGS" || give_up "I could not read the live settings."
 PORTS=(); HOST_PORT=""

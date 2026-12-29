@@ -1,4 +1,5 @@
 import { finalPrice, gstWithin, isMealOrder } from "../constants";
+import { noteRating } from "./ordering/lowratings";
 import {
   addOrderModel,
   deleteItemModel,
@@ -6,23 +7,16 @@ import {
   fetchAllItemsModel,
   fetchAllOrdersModel,
   fetchAvailabilityOfItems,
-  fetchBookingByEmailId,
-  fetchBookingByRoomModel,
-  fetchOrderByBookingIdModel,
   fetchBookingByBookingIdModel,
-  fetchOTP,
   putItemModel,
   updateItemModel,
   updateOrderStatusModel,
-  updateOTP,
   fetchOrderModel,
   fetchOrderStatusModel,
   updateDelayModel,
-  updateFeedbackModel,
   fetchFeedbackCOSModel,
   insertFeedbackCOSModel,
   updateCategoryModel,
-  fetchAllCouponsModel,
   fetchCouponDetailsModel,
   fetchItemsModel,
   fetchUserRestrictionModel,
@@ -44,16 +38,13 @@ import {
   fetchCheckInByRoomModel,
   updateCheckinGuestModel,
 } from "../models/cosmodel";
-import { fetchMovementByBookingIdModel } from "../models/movementmodel";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
-import otpGenerator from "otp-generator";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType } from "../types/cos";
 import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
-import jwt from "jsonwebtoken";
-import { sendOrderEmail } from "./ordering/mail";
+import { isRealEmail, sendCancellationEmail, sender, sendOrderEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
@@ -61,15 +52,12 @@ import {
   fetchBookingDataForRoomModal,
   fetchMealsByBookingIdAnDateModel as fetchMealsByBookingIdAndDateModel,
   fetchMealsByBookingIdModel,
-  findGuest,
   updateMealsModel,
   updateMealsModelCOS,
 } from "../models/guestmodel";
 import { fetchMealsByBookingId } from "../controllers/guestcontroller";
 
 dotenv.config();
-
-const maxTries = 10;
 
 const transporter = nodemailer.createTransport({
   // service: "gmail", // You can use any email service
@@ -93,84 +81,6 @@ const transporterCOS = nodemailer.createTransport({
     pass: process.env.COS_EMAIL_PASSWORD,
   },
 });
-
-export async function fetchBookingFromRoomService(room: string) {
-  return new Promise((resolve, reject) => {
-    fetchBookingByRoomModel(room)
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error fetching booking from room", error);
-        reject("Error fetching booking from room!");
-      });
-  });
-}
-
-export async function sendOTPByEmailService(email: string) {
-  try {
-    const otp = otpGenerator.generate(6, { upperCaseAlphabets: false, specialChars: false, lowerCaseAlphabets: false });
-    const otpInfo = await fetchOTP(email);
-    const newExpiry = new Date().getTime();
-    const tries = 0;
-    const timeRemaining = Number(otpInfo[0].expiry) + 60 * 1000 - newExpiry;
-    if (timeRemaining > 0) {
-      const minutes = Math.floor(timeRemaining / 60000);
-      const seconds = Math.floor((timeRemaining % 60000) / 1000)
-        .toString()
-        .padStart(2, "0");
-      return { message: `Please try again after ${minutes}:${seconds} min` };
-    }
-
-    await updateOTP(email, otp, newExpiry, tries);
-    const mailOptions = {
-      from: process.env.NODE_MAIL_FROM_EMAIL,
-      to: email,
-      subject: "Your One-Time Password (OTP) for Verification",
-      html: `Dear User,<br><br>Your One-Time Password (OTP) is: <strong>${otp}</strong><br><br>Please note that this OTP will expire in <strong>5 minutes</strong>.<br><br>If you did not request this OTP, please ignore this email.<br><br>Best regards,<br>Anchorage`,
-    };
-    transporter.sendMail(mailOptions, (error, info) => {
-      if (error) {
-        console.log("Error sending email:", error);
-      } else {
-        console.log("Email sent to: ", email, " response: ", info.response);
-      }
-    });
-    return { message: "OTP Sent Successfully" };
-  } catch (error) {
-    console.log("Error sending OTP");
-    throw new Error("Error sending OTP");
-  }
-}
-// reset tries after verifying
-export async function verifyOTPService(email: string, otp: string) {
-  try {
-    const otpInfo = await fetchOTP(email);
-    if (Number(otpInfo[0].expiry) + 5 * 60 * 1000 < new Date().getTime()) {
-      return { message: "OTP Expired, Please generate OTP Again!" };
-    }
-    if (otpInfo[0].tries === maxTries) {
-      return { message: "OTP Tries limit reached, Please try again later!" };
-    }
-    await updateOTP(email, otpInfo[0].otp, otpInfo[0].expiry, otpInfo[0].tries + 1);
-    if (otpInfo[0].otp === otp) {
-      const booking = await fetchBookingByEmailId(email);
-
-      const token = jwt.sign(
-        {
-          bookingId: booking[0].booking_id,
-        },
-        process.env.JWT_SECRET_KEY as string
-      );
-      return { token: token };
-    } else {
-      return { message: "Invalid OTP" };
-    }
-  } catch (error) {
-    console.log("error verifying otp", error);
-    throw new Error("error verifying otp");
-  }
-}
 
 export async function fetchAllItemsService(bookingId: string) {
   return new Promise(async (resolve, reject) => {
@@ -633,60 +543,14 @@ export async function deleteOrderService(orderId: string, reason: string, reject
 
       const details = await fetchAllOrdersService();
 
-      if (reject) {
-        const mailOptions = {
-          from: process.env.COS_EMAIL,
-          to: orderDetails[0].guest_email,
-          subject: `Items Cancellation - [Order #${orderDetails[0].order_id}]`,
-          html: `
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>Items Update</title>
-            </head>
-            <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-                <table width="100%" cellpadding="0" cellspacing="0" border="0">
-                    <tr>
-                        <td align="center" style="padding: 20px;">
-                            <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
-                                <tr>
-                                    <td style="padding: 20px; text-align: center;">
-                                        <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
-                                        <h1 style="margin: 0; color: #333;">Item Cancellation</h1>
-                                        <p style="margin: 10px 0 20px; color: #777;">Order #${orderDetails[0].order_id}</p>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="padding: 20px;">
-                                        <p style="margin: 10px 0; color: #555;">Dear ${orderDetails[0].guest_name},</p>
-                                        <p style="margin: 10px 0; color: #555;">We regret to inform you that we are unable to process your order at this time</p>
-                                        <p style="margin: 10px 0; color: #555;">We apologize for any inconvenience this may cause. Please feel free to reach out to us if you have any questions or need further assistance.</p>
-                                        <p style="margin: 10px 0; color: #555;">You can contact us at  <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a>.</p>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
-                                        <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                                    </td>
-                                </tr>
-                            </table>
-                        </td>
-                    </tr>
-                </table>
-            </body>
-            </html>
-          `,
-        };
-
-        transporterCOS.sendMail(mailOptions, (error, info) => {
-          if (error) {
-            console.log("Error sending email:", error);
-          } else {
-            console.log("Rejection email sent to:", orderDetails[0].guest_email, "response:", info.response);
-          }
-        });
+      // Placeholder addresses belong to nobody.
+      const first = orderDetails[0];
+      if (reject && isRealEmail(first.guest_email)) {
+        sendCancellationEmail(first.guest_email.trim(), first.guest_name, String(first.room).trim(), {
+          id: String(first.order_id),
+          essentials: orderDetails.every((item: any) => item.category?.trim().toLowerCase() === "essentials"),
+          offer: Number(first.discount) > 0,
+        }).catch((error: unknown) => console.error(`The cancellation email for order ${first.order_id} failed:`, error));
       }
 
       resolve({ details: details });
@@ -694,18 +558,6 @@ export async function deleteOrderService(orderId: string, reason: string, reject
       console.log("Error processing order deletion:", error);
       rejectFn("Error deleting order");
     }
-  });
-}
-export async function fetchOrderByBookingIdService(bookingId: string) {
-  return new Promise((resolve, reject) => {
-    fetchOrderByBookingIdModel(bookingId)
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error fetching order by booking", error);
-        reject("Error fetching order by booking");
-      });
   });
 }
 
@@ -818,11 +670,11 @@ export async function updateOrderStatusService(orderid: string, status: string) 
 
 async function sendDeliveredEmail(orderid: string) {
   const order = await fetchOrder(orderid);
-  if (!order?.guest_email) return;
+  if (!order || !isRealEmail(order.guest_email)) return;
 
   const mailOptions = {
-    from: process.env.COS_EMAIL,
-    to: order.guest_email,
+    from: sender(process.env.COS_EMAIL),
+    to: order.guest_email.trim(),
     subject: `Items Delivered - [Order #${order.order_id}]`,
     html: `
       <!DOCTYPE html>
@@ -954,71 +806,6 @@ export async function deleteItemService(itemid: string) {
       });
   });
 }
-export async function fetchBookingByBookingIdService(bookingId: string) {
-  return new Promise((resolve, reject) => {
-    fetchBookingByBookingIdModel(bookingId)
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error deleting item", error);
-        reject("Error deleting item!");
-      });
-  });
-}
-export async function fetchScheduleByBookingIdService(bookingId: string) {
-  return new Promise(async (resolve, reject) => {
-    try {
-      const movements = await fetchMovementByBookingIdModel(bookingId);
-      const booking = await fetchBookingByBookingIdModel(bookingId);
-      const schedule: { [key: string]: any } = {};
-
-      movements.forEach(
-        (movementData: {
-          movement_id: string;
-          booking_id: string;
-          car_number: string;
-          driver: string;
-          pickup_location: string;
-          pickup_time: Date;
-          return_time: Date;
-          drop_location: string;
-        }) => {
-          if (!schedule[movementData.movement_id]) {
-            schedule[movementData.movement_id] = {
-              type: "Movement",
-              dateTime: movementData.pickup_time,
-              pickUpLocation: movementData.pickup_location,
-              dropLocation: movementData.drop_location,
-            };
-          }
-        }
-      );
-
-      schedule[booking.checkin] = {
-        type: "Checkin",
-        dateTime: booking.checkin,
-        pickUpLocation: "",
-        dropLocation: "",
-      };
-      schedule[booking.checkout] = {
-        type: "Checkout",
-        dateTime: booking.checkout,
-        pickUpLocation: "",
-        dropLocation: "",
-      };
-
-      const ordersArray = Object.values(schedule);
-      // Sort the array in ascending order by dateTime
-      ordersArray.sort((a, b) => new Date(a.dateTime).getTime() - new Date(b.dateTime).getTime());
-
-      resolve(ordersArray);
-    } catch (error) {
-      console.log("error fetching schedule", error);
-      reject("Something went wrong");
-    }
-  });
-}
 export async function updateDelayService(delay: string, order_id: string) {
   return new Promise((resolve, reject) => {
     updateDelayModel(delay, order_id)
@@ -1029,18 +816,6 @@ export async function updateDelayService(delay: string, order_id: string) {
       .catch((error) => {
         console.log("error updating delay", error);
         reject("Error updating delay!");
-      });
-  });
-}
-export async function updateFeedbackService(rating: number, feedback: string, order_id: string) {
-  return new Promise((resolve, reject) => {
-    updateFeedbackModel(rating, feedback, order_id)
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error updating feedback", error);
-        reject("Error updating feedback!");
       });
   });
 }
@@ -1062,7 +837,8 @@ export async function insertFeedBackCOSService(type: string, booking_id: string,
   return new Promise((resolve, reject) => {
     const last_modified = new Date();
     insertFeedbackCOSModel(type, booking_id, rating, comment, last_modified)
-      .then((results) => {
+      .then(async (results) => {
+        if (type === "stay") await noteRating({ kind: "stay", id: booking_id });
         resolve(results);
       })
       .catch((error) => {
@@ -1080,20 +856,6 @@ export async function updateCategoryService(originalCategory: string, newCategor
       .catch((error) => {
         console.log("error inserting feedback COS", error);
         reject("Error inserting feedback COS!");
-      });
-  });
-}
-export async function fetchAllCouponsService(email: string) {
-  return new Promise((resolve, reject) => {
-    const last_modified = new Date();
-    fetchAllCouponsModel(email)
-      .then((results) => {
-        console.log("results: ", results);
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error fetching coupons", error);
-        reject("Error fetching coupons!");
       });
   });
 }
@@ -1537,19 +1299,6 @@ export function updateCouponAdminService(couponData: adminCoupon): Promise<any> 
       console.log("Error updating coupon ", error);
       reject("Error updating coupon");
     }
-  });
-}
-
-export async function fetchGuestDataByEmailService(guestEmail: string) {
-  return new Promise((resolve, reject) => {
-    findGuest(guestEmail)
-      .then((results) => {
-        resolve(results.rows[0]);
-      })
-      .catch((error) => {
-        console.log("error fetching checkin by room", error);
-        reject("Error fetching checkin by room!");
-      });
   });
 }
 
