@@ -48,10 +48,10 @@ export const savePassword = answer(async (req) => {
 // The guest app asks before a phone takes over a caretaker's link.
 export const readMealLink = answer(async (req) => ({ ok: !!(await care.whoseMealLink(linkOf(req))) }));
 
-// What the person may do, and a new token when theirs is more than a day old.
+// What the person may do, and a new token when theirs is more than a day old or no longer fits.
 export const me = answer(async (req, res) => {
   const { staff } = res.locals;
-  return { access: staff.access, ...(isAging(req.headers.token) ? { token: tokenFor(staff) } : {}) };
+  return { access: staff.access, ...(isAging(req.headers.token, staff) ? { token: tokenFor(staff) } : {}) };
 });
 
 // ---- Manage Staff

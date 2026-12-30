@@ -10,7 +10,7 @@ import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
 import { logDeletion } from "../guestservice";
 import { sendPasswordLink } from "../ordering/mail";
-import { refuse } from "./access";
+import { isViewer, refuse } from "./access";
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -44,26 +44,28 @@ const RENEW_AFTER = DAY;
 // all others when their owner uses the staff app. After it, this line and its use can go.
 const OLD_TOKENS_END = Date.parse("2027-02-01T00:00:00+05:30");
 
-type Token = { email: string; role: string; session?: string; check?: boolean; iat: number; exp?: number };
+type Token = { email: string; role?: string; viewer?: true; session?: string; check?: boolean; iat: number; exp?: number };
 
-// The role is only for versions of the staff app and the server from before December 2026.
-export const tokenFor = ({ email, role, session }: Staff) =>
-  jwt.sign({ email, role, ...(session ? { session } : {}) }, secret(), { expiresIn: TOKEN_LASTS });
+// The role is only for versions of the staff app and the server from before December 2026. They don't
+// know view only, so with that a login has no role, and they take the person for signed out.
+export const tokenFor = ({ email, role, session, access }: Staff) =>
+  jwt.sign({ email, ...(isViewer({ access }) ? { viewer: true } : { role }), ...(session ? { session } : {}) }, secret(), { expiresIn: TOKEN_LASTS });
 
 function readToken(token: unknown): Token | null {
   if (typeof token !== "string" || !token) return null;
   try {
     const read = jwt.verify(token, secret()) as Token;
-    if (!read.email || !read.role) return null; // a guest's
+    if (!read.email || !(read.role || read.viewer)) return null; // a guest's
     return read.exp || Date.now() < OLD_TOKENS_END ? read : null;
   } catch {
     return null;
   }
 }
 
-export const isAging = (token: unknown) => {
+// Also when somebody got view only since, or has more again.
+export const isAging = (token: unknown, staff: Staff) => {
   const read = readToken(token);
-  return !!read && (!read.exp || Date.now() - read.iat * 1000 > RENEW_AFTER);
+  return !!read && (!read.exp || Date.now() - read.iat * 1000 > RENEW_AFTER || !!read.viewer !== isViewer(staff));
 };
 
 // Null: signed out. Throws when the database does not answer, which says nothing about the person.
