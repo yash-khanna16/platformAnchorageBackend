@@ -16,6 +16,9 @@ export function initializeSocket(server: HttpServer) {
       origin: "*",
       methods: ["GET", "POST"],
     },
+    // A screen whose line got stuck notices within 20 seconds, calls again and asks what it missed.
+    pingInterval: 10 * 1000,
+    pingTimeout: 10 * 1000,
   });
 
   // Only for people who are signed in and may see the orders.
