@@ -14,7 +14,7 @@ const CHECK_IN_EMAIL_DELAY = 35 * MINUTE;
 
 // Towels or a car are orders too, but whoever asked for them may not have seen the menu.
 const NO_FOOD_YET = `NOT EXISTS (
-  SELECT 1 FROM orders o JOIN order_details d ON d.order_id::text = o.order_id::text
+  SELECT 1 FROM orders o LEFT JOIN order_details d ON d.order_id::text = o.order_id::text
   WHERE o.booking_id = s.booking_id AND lower(trim(d.category)) IS DISTINCT FROM 'essentials'
 )`;
 
