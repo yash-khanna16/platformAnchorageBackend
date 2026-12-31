@@ -13,7 +13,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "types": [
     { "id": "basic", "name": "Basic", "facts": "Double bed or two single beds, balcony", "takes": 2, "beds": 2, "photos": ["basic-1", "basic-2", "basic-3"] },
     { "id": "standard", "name": "Standard", "facts": "Double bed, seating", "takes": 4, "beds": 2, "photos": ["standard-1", "standard-3", "bathroom-2", "standard-2"] },
-    { "id": "deluxe", "name": "Deluxe", "facts": "Double bed, 400 sq ft", "takes": 4, "beds": 2, "photos": ["deluxe-1", "deluxe-2", "deluxe-3", "bathroom-1"] }
+    { "id": "deluxe", "name": "Deluxe", "facts": "Double bed, 400 sq ft", "takes": 4, "beds": 2, "photos": ["deluxe-1", "deluxe-4", "deluxe-2", "deluxe-3", "bathroom-1"] }
   ],
   "taxes": [{ "upTo": 7500, "percent": 5 }, { "percent": 18 }],
   "limits": { "rooms": 3, "nights": 30, "daysAhead": 180, "openBookings": 2 },
@@ -22,7 +22,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
     "headline": "Drop anchor in Delhi.",
     "line": "A guest house in Vasant Kunj, 10 km from the airport.",
     "about": "Guest house in Vasant Kunj, 10 km from Delhi airport. Book online, pay when you arrive.",
-    "cover": { "photo": "terrace", "alt": "The roof terrace at dusk" },
+    "cover": { "photo": "deluxe-4", "alt": "A Deluxe room with trees outside the window" },
     "has": [
       ["shower", "Own bathroom"],
       ["air", "Air conditioning"],
