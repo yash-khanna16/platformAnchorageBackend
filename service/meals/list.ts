@@ -35,7 +35,7 @@ const stays = `(
   UNION ALL SELECT booking_id, room, checkin, checkout, guest_email, guest_name, guest_company, breakfast FROM logs
 )`;
 // A company's guests eat as agreed with the company. What a guest of the website booked, only the booking knows.
-const paidBreakfast = "CASE WHEN s.guest_company = 'WEBSITE' AND s.breakfast > 0 THEN ', breakfast included' ELSE '' END";
+const paidBreakfast = "CASE WHEN s.guest_company = 'WEBSITE' AND s.breakfast > 0 THEN ', breakfast' ELSE '' END";
 
 type Stay = Omit<Guest, "meals"> & { changed_room: boolean };
 type MealRow = { booking_id: string; day: string; decided: string[]; [count: string]: any };
