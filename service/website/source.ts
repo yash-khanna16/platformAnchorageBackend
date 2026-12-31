@@ -31,7 +31,5 @@ const NAMES = new Map(
 
 // For staff. null: from before we asked.
 export function foundText(source: Source | null): string | null {
-  if (!source) return null;
-  if (source.source === "google" && source.campaign === "business_profile") return "Google Maps";
-  return NAMES.get(source.source) ?? source.source;
+  return source && (NAMES.get(source.source) ?? source.source);
 }
