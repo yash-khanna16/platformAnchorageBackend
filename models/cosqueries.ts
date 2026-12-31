@@ -5,7 +5,7 @@ export const fetchAllItemsQuery = `SELECT * FROM items JOIN category ON items.ca
 export const addOrderQuery = `INSERT INTO orders (booking_id, room, remarks, created_at, status, discount, delay, platform_fee, gst, platform_fee_gst) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING order_id;`;
 
 // $2 limits the delete to orders in one of these states. Leave it null to delete in any state.
-export const deleteOrderQuery = `DELETE FROM orders WHERE order_id = $1 AND ($2::text[] IS NULL OR status::text = ANY($2::text[])) RETURNING order_id`;
+export const deleteOrderQuery = `DELETE FROM orders WHERE order_id = $1 AND ($2::text[] IS NULL OR status::text = ANY($2::text[])) RETURNING order_id, booking_id, wanted_at`;
 
 export const deleteOrderDetailsQuery = `DELETE FROM order_details WHERE order_id = $1`;
 
@@ -14,9 +14,12 @@ const ordersQuery = (where = "") => `
     orders.*,
     order_details.*,
     ${guestName("all_bookings", "guests")} AS guest_name,
-    guests.email AS guest_email
+    ${guestPhone("all_bookings", "guests")} AS guest_phone,
+    guests.email AS guest_email,
+    items.service
   FROM orders 
   JOIN order_details ON orders.order_id = order_details.order_id 
+  left JOIN items ON items.item_id = order_details.item_id
   left JOIN (
     SELECT * FROM bookings 
     UNION ALL 

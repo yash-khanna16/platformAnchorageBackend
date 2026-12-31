@@ -1,4 +1,4 @@
-import { finalPrice, gstWithin, isMealOrder } from "../constants";
+import { finalPrice, gstWithin, isMealOrder, isRequest, isService } from "../constants";
 import { noteRating } from "./ordering/lowratings";
 import {
   addOrderModel,
@@ -44,10 +44,11 @@ import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType
 import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
-import { isRealEmail, sendCancellationEmail, sender, sendOrderEmail } from "./ordering/mail";
+import { isRealEmail, sendCancellationEmail, sendConfirmedEmail, sender, sendOrderEmail, sendRefusedEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
+import { NEW_SERVICE } from "./ordering/services";
 import {
   fetchBookingDataForRoomModal,
   fetchMealsByBookingIdAnDateModel as fetchMealsByBookingIdAndDateModel,
@@ -149,6 +150,7 @@ export async function fetchAllItemsService(bookingId: string) {
         return {
           ...item,
           final_price: finalPrice(item.price),
+          service: isService(item) ? item.service ?? NEW_SERVICE : null,
           bestSeller: isBestSeller,
           ...(isMealAvailable !== undefined && { isMealAvailable }),
         };
@@ -474,12 +476,13 @@ function placeOrder(order: orderType, booking: any): Promise<any> {
 }
 
 // `onlyIfWaiting` is for rejecting a new order: it must not remove one that somebody
-// else has just accepted.
+// else has just accepted. `reason` is for the guest, and only a request passes it on.
 export async function deleteOrderService(orderId: string, reason: string, reject: boolean, onlyIfWaiting = false) {
   return new Promise(async (resolve, rejectFn) => {
     try {
       const orderDetails = await fetchOrderModel(orderId);
-      if (!(await deleteOrderModel(orderId, onlyIfWaiting ? WAITING : null))) {
+      const request = reject && isRequest(orderDetails);
+      if (!(await deleteOrderModel(orderId, onlyIfWaiting ? WAITING : null, request ? reason : null))) {
         const status = await fetchOrderStatusModel(orderId);
         rejectFn(status === null ? orderIsGone() : new OrderRefused(`This order was already ${status.toLowerCase()}.`, 409, status));
         return;
@@ -546,11 +549,13 @@ export async function deleteOrderService(orderId: string, reason: string, reject
       // Placeholder addresses belong to nobody.
       const first = orderDetails[0];
       if (reject && isRealEmail(first.guest_email)) {
-        sendCancellationEmail(first.guest_email.trim(), first.guest_name, String(first.room).trim(), {
-          id: String(first.order_id),
-          essentials: orderDetails.every((item: any) => item.category?.trim().toLowerCase() === "essentials"),
-          offer: Number(first.discount) > 0,
-        }).catch((error: unknown) => console.error(`The cancellation email for order ${first.order_id} failed:`, error));
+        const email = request
+          ? sendRefusedEmail(orderDetails, reason)
+          : sendCancellationEmail(first.guest_email.trim(), first.guest_name, String(first.room).trim(), {
+              id: String(first.order_id),
+              offer: Number(first.discount) > 0,
+            });
+        email.catch((error: unknown) => console.error(`The cancellation email for order ${first.order_id} failed:`, error));
       }
 
       resolve({ details: details });
@@ -582,13 +587,22 @@ function convertOrders(results: any) {
       time_to_prepare,
       delay,
       guest_email,
+      guest_phone,
       discount,
       platform_fee,
       gst,
       platform_fee_gst,
+      wanted_at,
+      accepted_at,
+      service,
     } = curr;
 
-    const item = { item_id, name, description, price, qty, type, category, available, time_to_prepare };
+    const item = {
+      item_id, name, description, price, qty, type, category, available, time_to_prepare,
+      icon: service?.icon ?? null,
+      many: service?.many ?? false,
+      needs_time: !!service?.time && !service.now,
+    };
 
     if (!acc[order_id]) {
       acc[order_id] = {
@@ -600,7 +614,10 @@ function convertOrders(results: any) {
         status,
         guest_name,
         guest_email,
+        guest_phone: isRequest([item]) ? guest_phone : null,
         delay,
+        wanted_at,
+        accepted_at,
         discount: Number(discount) || 0,
         // pg returns NUMERIC columns as strings - cast so downstream "+"
         // does addition instead of string concatenation.
@@ -662,6 +679,9 @@ export async function updateOrderStatusService(orderid: string, status: string) 
   }
 
   tellStaffOrdersChanged();
+  if (status === "Accepted") {
+    sendConfirmedEmail(orderid).catch((error) => console.error(`The confirmation of request ${orderid} failed:`, error));
+  }
   if (status === "Delivered") {
     sendDeliveredEmail(orderid).catch((error) => console.log("Error sending mail: ", error));
   }
@@ -670,7 +690,7 @@ export async function updateOrderStatusService(orderid: string, status: string) 
 
 async function sendDeliveredEmail(orderid: string) {
   const order = await fetchOrder(orderid);
-  if (!order || !isRealEmail(order.guest_email)) return;
+  if (!order || isRequest(order.items) || !isRealEmail(order.guest_email)) return;
 
   const mailOptions = {
     from: sender(process.env.COS_EMAIL),

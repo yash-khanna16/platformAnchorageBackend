@@ -1,6 +1,7 @@
 import pool, { withTransaction } from "../db";
 import { gstOn } from "../constants";
 import { convertUTCToIST } from "../service/guestservice";
+import { keepRefused } from "../service/ordering/requests";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, orderType } from "../types/cos";
 import {
   addOrderQuery,
@@ -70,7 +71,7 @@ export async function fetchAllItemsModel() {
 
 export async function putItemModel(itemDetails: itemDetailsType) {
   try {
-    const putItemQuery = `INSERT INTO items (item_id,name,description, price, type, category_id, available, time_to_prepare, base_price) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9);`
+    const putItemQuery = `INSERT INTO items (item_id,name,description, price, type, category_id, available, time_to_prepare, base_price, service) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);`
     await pool.query(putItemQuery, [
       itemDetails.item_id,
       itemDetails.name,
@@ -80,7 +81,8 @@ export async function putItemModel(itemDetails: itemDetailsType) {
       itemDetails.category_id,
       true,
       itemDetails.time_to_prepare,
-      itemDetails.base_price
+      itemDetails.base_price,
+      itemDetails.service ? JSON.stringify(itemDetails.service) : null
     ]);
     return { message: "Item inserted successfully!" };
   } catch (error) {
@@ -171,14 +173,16 @@ export async function fetchItemsModel(items: string[]): Promise<itemDetailsType[
 }
 
 // Returns false if there was nothing to delete, because the order is gone or no longer in
-// one of the states in `onlyFrom`.
-export async function deleteOrderModel(orderid: string, onlyFrom: string[] | null = null): Promise<boolean> {
+// one of the states in `onlyFrom`. With a `reason`, even an empty one, the guest sees that it was refused.
+export async function deleteOrderModel(orderid: string, onlyFrom: string[] | null = null, reason: string | null = null): Promise<boolean> {
   try {
-    const result = await pool.query(deleteOrderQuery, [orderid, onlyFrom]);
-    if (result.rowCount === 0) return false;
-    await pool.query(deleteOrderDetailsQuery, [orderid]);
-
-    return true;
+    return await withTransaction(async (db) => {
+      const { rows } = await db.query(deleteOrderQuery, [orderid, onlyFrom]);
+      if (rows.length === 0) return false;
+      if (reason !== null) await keepRefused(db, rows[0], reason);
+      await db.query(deleteOrderDetailsQuery, [orderid]);
+      return true;
+    });
   } catch (error) {
     console.error("Error deleting order", error);
     throw new Error("Error deleting order");

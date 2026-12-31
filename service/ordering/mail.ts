@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 import pool from "../../db";
-import { billOf, isMealOrder } from "../../constants";
+import { billOf, isMealOrder, isRequest } from "../../constants";
 import { guestName } from "../../models/guestDetailsSql";
 import type { Treat } from "./menu";
 import { pictureWithChai } from "./pictures";
@@ -108,7 +108,7 @@ const menuButton = (room: string, source: string, tiles: string) =>
 const freeName = ({ free }: Treat) => `free ${free.name.toLowerCase()}`;
 
 // `treat` is what the offer gives, its text is the second line of the offer, such as "With any snack or meal".
-export async function sendCheckInEmail(to: string, name: string, room: string, treat: Treat) {
+export async function sendCheckInEmail(to: string, name: string, room: string, treat: Treat, services: boolean) {
   const terms = treat.offer.text;
   const tiles = snackTiles(treat, room, "check_in_email");
   await orderMail.sendMail({
@@ -121,6 +121,7 @@ export async function sendCheckInEmail(to: string, name: string, room: string, t
         p(`Your first order comes with a <b>${esc(freeName(treat))}</b>${terms ? `, ${esc(lowerFirst(terms.replace(/\.$/, "")))}` : ""}. No code needed.`) +
         tiles +
         menuButton(room, "check_in_email", tiles) +
+        (services ? p("Need towels, cleaning or a car?") + quietButton(tagged("/services", { room }, "check_in_email"), "See the services") : "") +
         p("Team Anchorage")
     ),
   });
@@ -144,19 +145,20 @@ export async function sendTeaTimeEmail(to: string, name: string, room: string, t
   });
 }
 
-// After staff rejected an order. The same words as on the guest's order page.
-export async function sendCancellationEmail(to: string, name: string, room: string, order: { id: string; essentials: boolean; offer: boolean }) {
-  const path = order.essentials ? "/essentials" : "/home";
+const askTheDesk = `please call the front desk: ${link(`tel:${DESK.replace(" ", "")}`, DESK)}.`;
+
+// After staff rejected an order of food. The same words as on the guest's order page.
+export async function sendCancellationEmail(to: string, name: string, room: string, order: { id: string; offer: boolean }) {
   await orderMail.sendMail({
     from: sender(process.env.COS_EMAIL),
     to,
     subject: `Your order #${order.id} was cancelled`,
     html: page(
       p(`Dear ${esc(name || "Guest")},`) +
-        p(`${order.essentials ? "The front desk can't do" : "The kitchen can't make"} your order <b>#${esc(order.id)}</b> now. It is cancelled, so there is <b>nothing to pay</b>.`) +
+        p(`The kitchen can't make your order <b>#${esc(order.id)}</b> now. It is cancelled, so there is <b>nothing to pay</b>.`) +
         (order.offer ? p("You can use your offer again on your next order.") : "") +
-        button(tagged(path, { room }, "cancellation_email"), order.essentials ? "See the essentials" : "See the menu") +
-        p(`For any question, please call the front desk: ${link(`tel:${DESK.replace(" ", "")}`, DESK)}.`) +
+        button(tagged("/home", { room }, "cancellation_email"), "See the menu") +
+        p(`For any question, ${askTheDesk}`) +
         p("Team Anchorage")
     ),
   });
@@ -230,12 +232,18 @@ const inIndia = (at: number, format: Intl.DateTimeFormatOptions) => new Intl.Dat
 const day = (at: number) => inIndia(at, { day: "numeric", month: "long", year: "numeric" });
 const time = (at: number) => inIndia(at, { hour: "numeric", minute: "2-digit", hour12: true });
 
-// The confirmation, for orders from the guest app and from the front desk. The owner and
-// the front desk always get it, also when the guest has no email.
-export async function sendOrderEmail(order_id: string) {
+// "Fri 1 Jan, 4:30 am"
+const dayAndTime = (at: number) => `${inIndia(at, { weekday: "short" })} ${inIndia(at, { day: "numeric", month: "short" })}, ${time(at)}`;
+
+const list = (rows: string) =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-top:1px solid #E5E7EB;border-bottom:1px solid #E5E7EB">${rows}</table>`;
+const row = (left: string, right: string, bold = false) =>
+  `<tr><td style="padding:6px 0;font-size:15px;line-height:22px${bold ? ";font-weight:bold" : ""}">${left}</td><td align="right" style="padding:6px 0 6px 12px;font-size:15px;line-height:22px${bold ? ";font-weight:bold" : ""}">${right}</td></tr>`;
+
+const readRows = async (order_id: string) => {
   const { rows } = await pool.query(
     `SELECT o.*, d.item_id, d.name, d.qty, d.price, d.category, d.time_to_prepare,
-       ${guestName("s", "g")} AS guest, s.guest_email
+       ${guestName("s", "g")} AS guest_name, s.guest_email
      FROM orders o JOIN order_details d ON d.order_id::text = o.order_id::text
      LEFT JOIN bookings s ON s.booking_id = o.booking_id
      LEFT JOIN guests g ON g.email = s.guest_email
@@ -243,40 +251,98 @@ export async function sendOrderEmail(order_id: string) {
     [String(order_id)]
   );
   if (rows.length === 0) throw new Error(`order ${order_id} could not be read back`);
+  return rows;
+};
+
+// What a request is about: "Fresh towels × 2" or "Airport drop: Terminal 3, Fri 1 Jan, 4:30 am".
+function aboutRequest(rows: any[]) {
+  const what = rows.map(({ name, qty }) => (qty > 1 ? `${name} × ${qty}` : name)).join(", ");
+  const when = rows[0].wanted_at ? dayAndTime(new Date(rows[0].wanted_at).getTime()) : null;
+  return { what, when, whole: when ? `${what}, ${when}` : what, total: billOf(rows, rows[0]).total };
+}
+
+// The confirmation, for orders from the guest app and from the front desk. The owner and
+// the front desk always get it, also when the guest has no email. A guest who asked the front desk for
+// something hears once it is confirmed, and nobody gets an email about free towels.
+export async function sendOrderEmail(order_id: string) {
+  const rows = await readRows(order_id);
   const order = rows[0];
+  const request = isRequest(rows) ? aboutRequest(rows) : null;
+  if (request?.total === 0) return;
 
   const placed = Number(order.created_at);
   const { gst, saving, total } = billOf(rows, { ...order, platform_fee: 0, platform_fee_gst: 0 });
-  const minutes = Math.max(0, ...rows.map((row: any) => Number(row.time_to_prepare) || 0));
+  const minutes = Math.max(0, ...rows.map((item: any) => Number(item.time_to_prepare) || 0));
   const ready = placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000;
-  const essentials = rows.every((row: any) => row.category?.trim().toLowerCase() === "essentials");
 
   let when = `Ready in about ${minutes} minutes, at ${time(ready)}.`;
-  if (essentials) when = "The front desk will bring it or call you.";
+  if (request) when = request.when ? `For <b>${request.when}</b>.` : "As soon as possible.";
   if (isMealOrder(rows)) when = `Your order is scheduled for ${day(ready)}, ${time(ready)}.`;
 
-  const row = (left: string, right: string, bold = false) =>
-    `<tr><td style="padding:6px 0;font-size:15px;line-height:22px${bold ? ";font-weight:bold" : ""}">${left}</td><td align="right" style="padding:6px 0 6px 12px;font-size:15px;line-height:22px;white-space:nowrap${bold ? ";font-weight:bold" : ""}">${right}</td></tr>`;
-
-  const toGuest = isRealEmail(order.guest_email);
+  const toGuest = !request && isRealEmail(order.guest_email);
   await orderMail.sendMail({
     from: sender(process.env.COS_EMAIL),
     to: toGuest ? order.guest_email.trim() : process.env.OWNER_EMAIL,
     cc: toGuest ? process.env.OWNER_EMAIL : undefined,
     bcc: process.env.ADMIN_EMAIL,
-    subject: `Items Confirmation - [Order #${order.order_id}]`,
+    subject: request ? `Room ${order.room}: ${request.whole} - [Order #${order.order_id}]` : `Items Confirmation - [Order #${order.order_id}]`,
     html: page(
-      p(`Dear ${esc(order.guest || "Guest")},`) +
-        p(`Thank you for your order. We have received order <b>#${esc(order.order_id)}</b> for room <b>${esc(order.room)}</b>, placed on ${day(placed)} at ${time(placed)}.`) +
-        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-top:1px solid #E5E7EB;border-bottom:1px solid #E5E7EB">` +
-        rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
-        (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
-        (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
-        row("Total", `₹${total}`, true) +
-        `</table>` +
-        (order.remarks ? p(`Your note: ${esc(order.remarks)}`) : "") +
+      (request
+        ? p(`Room <b>${esc(order.room)}</b>, ${esc(order.guest_name || "Guest")}, asks the front desk for this. Order <b>#${esc(order.order_id)}</b>, placed on ${day(placed)} at ${time(placed)}.`)
+        : p(`Dear ${esc(order.guest_name || "Guest")},`) +
+          p(`Thank you for your order. We have received order <b>#${esc(order.order_id)}</b> for room <b>${esc(order.room)}</b>, placed on ${day(placed)} at ${time(placed)}.`)) +
+        list(
+          rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
+            (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
+            (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
+            row("Total", `₹${total}`, true)
+        ) +
+        (order.remarks ? p(`${request ? "Note" : "Your note"}: ${esc(order.remarks)}`) : "") +
         p(when) +
-        p(`For any change or question, please call the front desk: ${link(`tel:${DESK.replace(" ", "")}`, DESK)}.`) +
+        (request ? "" : p(`For any change or question, ${askTheDesk}`) + p("Team Anchorage"))
+    ),
+  });
+}
+
+// The front desk has said yes. Only where there is a time to keep or something to pay.
+export async function sendConfirmedEmail(order_id: string) {
+  const rows = await readRows(order_id);
+  const { guest_name, guest_email, room } = rows[0];
+  const { what, when, whole, total } = aboutRequest(rows);
+  if (!isRequest(rows) || (!when && total === 0) || !isRealEmail(guest_email)) return;
+
+  await orderMail.sendMail({
+    from: sender(process.env.COS_EMAIL),
+    to: guest_email.trim(),
+    subject: `Confirmed: ${whole}`,
+    html: page(
+      p(`Dear ${esc(guest_name || "Guest")},`) +
+        p("The front desk has confirmed your request.") +
+        list(row("What", esc(what), true) + (when ? row("When", when, true) : "") + (total > 0 ? row("Total, with GST", `₹${total}`, true) : "")) +
+        button(tagged("/orders", { room }, "request_email"), "See it in the app") +
+        p(`${total > 0 ? "Pay at the front desk. " : ""}To change something, ${askTheDesk}`) +
+        p("Team Anchorage")
+    ),
+  });
+}
+
+// The front desk has said no, and why. The order is deleted by now, so its rows come along.
+export async function sendRefusedEmail(rows: any[], reason: string) {
+  const { guest_name, guest_email, room } = rows[0];
+  const { what, when, whole, total } = aboutRequest(rows);
+  await orderMail.sendMail({
+    from: sender(process.env.COS_EMAIL),
+    to: guest_email.trim(),
+    subject: `Not possible: ${whole}`,
+    html: page(
+      p(`Dear ${esc(guest_name || "Guest")},`) +
+        p(`The front desk can't do this${when ? "" : " now"}: <b>${esc(what)}</b>${when ? `, ${when}` : ""}.`) +
+        (reason ? p(`“${esc(reason)}”`) : "") +
+        (total > 0 ? p("There is <b>nothing to pay</b>.") : "") +
+        (when && rows.length === 1
+          ? button(tagged("/services", { room, ask: rows[0].item_id }, "request_email"), "Pick another time")
+          : button(tagged("/services", { room }, "request_email"), "See the services")) +
+        p(`For any question, ${askTheDesk}`) +
         p("Team Anchorage")
     ),
   });
