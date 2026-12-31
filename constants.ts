@@ -32,6 +32,11 @@ export function getMealItemIds(): string[] {
   ].filter((id): id is string => Boolean(id));
 }
 
+// Services (towels, a cleaning, a car) are kept apart from food by their category. An order of services only
+// is a request to the front desk.
+export const isService = (item: { category?: string | null }): boolean => item.category?.trim().toLowerCase() === "essentials";
+export const isRequest = (items: { category?: string | null }[]): boolean => items.length > 0 && items.every(isService);
+
 export function isMealOrder(items: { item_id: string; qty: number }[]): boolean {
   const mealIds = getMealItemIds();
   return items.some((item) => mealIds.includes(item.item_id));

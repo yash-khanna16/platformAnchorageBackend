@@ -77,7 +77,8 @@ export const deleteOrder = async (req: Request, res: Response) => {
   try {
 
     const orderid: string = req.headers.orderid as string;
-    const reason: string = req.headers.reason as string;
+    // The guest reads it, so only where the page said so to whoever wrote it.
+    const reason: string = req.headers.reasonforguest === "true" ? decodeURIComponent(req.headers.reason as string).trim() : "";
     const reject: boolean = req.headers.reject === "true";
     const onlyIfWaiting: boolean = req.headers.onlyifwaiting === "true";
     const result = await deleteOrderService(orderid, reason, reject, onlyIfWaiting);

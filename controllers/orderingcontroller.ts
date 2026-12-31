@@ -12,6 +12,7 @@ import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../
 import { changeItem } from "../service/ordering/items";
 import { readMenu } from "../service/ordering/menu";
 import { checkItems, checkKind, placeOrder, rateOrder, readCart, readMyStay, readOrders } from "../service/ordering/order";
+import { placeRequest, readRefused } from "../service/ordering/requests";
 import { changeOrderingSettings, getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
@@ -54,19 +55,31 @@ export const snow = answer(async () => ({ snow: (await getOrderingSettings()).sn
 
 export const cart = answer((req) => readCart(req.headers.token, roomOf(req), checkKind(req.body?.kind), checkItems(req.body?.items)));
 
-export const order = answer(async (req) => {
-  const items = checkItems(req.body?.items);
-  if (items.length === 0) throw new BadInput("The cart is empty.");
+// What every order brings along. `expect` is the total the button said, `key` stays the same when it is sent twice.
+function orderOf(req: Request) {
   if (!Number.isInteger(req.body?.expect)) throw new BadInput("The total is missing.");
   const note = req.body?.note ?? "";
   if (typeof note !== "string" || note.length > 500) throw new BadInput("The note is too long.");
-  return placeOrder(req.headers.token, {
-    room: roomOf(req),
-    kind: checkKind(req.body?.kind),
-    items,
-    key: text(req.body?.key, "The order key", 80),
-    note: note.trim(),
-    expect: req.body.expect,
+  return { room: roomOf(req), key: text(req.body?.key, "The order key", 80), note: note.trim(), expect: req.body.expect as number };
+}
+
+export const order = answer(async (req) => {
+  const items = checkItems(req.body?.items);
+  if (items.length === 0) throw new BadInput("The cart is empty.");
+  return placeOrder(req.headers.token, { ...orderOf(req), kind: checkKind(req.body?.kind), items });
+});
+
+// `at` is when the guest wants it, in ms. Null means as soon as possible.
+export const request = answer(async (req) => {
+  const { qty = 1, choice = null, at = null } = req.body ?? {};
+  if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw new BadInput("You can ask for up to 20.");
+  if (at !== null && !Number.isSafeInteger(at)) throw new BadInput("The time is not right.");
+  return placeRequest(req.headers.token, {
+    ...orderOf(req),
+    service: text(req.body?.service, "The service", 80),
+    qty,
+    choice: choice === null ? null : text(choice, "The choice"),
+    at,
   });
 });
 
@@ -76,7 +89,10 @@ export const checkCode = answer((req) => confirmByCode(roomOf(req), text(req.bod
 
 // `left`: how long the stay goes on, in ms, so that an open page can put everything of it away in time.
 // Not the hour of check-out, because the clock of a phone can be wrong.
-export const orders = forGuest(async (stay) => ({ ok: true, orders: await readOrders(stay), left: new Date(stay.checkout).getTime() - Date.now() }));
+export const orders = forGuest(async (stay) => {
+  const [orders, refused] = await Promise.all([readOrders(stay), readRefused(stay)]);
+  return { ok: true, orders, refused, left: new Date(stay.checkout).getTime() - Date.now() };
+});
 export const myStay = forGuest(async (stay) => ({ ok: true, ...(await readMyStay(stay)) }));
 export const rate = forGuest(async (stay, req) => {
   const stars = req.body?.stars;

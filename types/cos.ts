@@ -39,7 +39,10 @@ export type OrderDetails = {
   status: string;
   guest_name: string;
   guest_email: string | null;
+  guest_phone: string | null; // only of a request
   delay: number;
+  wanted_at: Date | null; // when a guest wants a service
+  accepted_at: Date | null;
   items: Array<{
     item_id: string;
     name: string;
@@ -50,6 +53,8 @@ export type OrderDetails = {
     category: string;
     available: boolean;
     time_to_prepare: number;
+    icon: string | null;
+    many: boolean; // the guest said how many
   }>;
 };
 

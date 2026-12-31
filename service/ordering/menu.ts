@@ -1,11 +1,12 @@
-// The dishes and essentials a guest can buy.
+// The dishes a guest can buy, and the services a guest can ask for.
 import type { PoolClient } from "pg";
 import pool from "../../db";
-import { finalPrice, getMealItemIds } from "../../constants";
+import { finalPrice, getMealItemIds, isService } from "../../constants";
 import { mealOn } from "../meals/times";
 import { clock, Now, readClock } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { Offer, offersForMenu, readOffers, snacksOf } from "./offers";
+import { NEW_SERVICE, Service, servicesForMenu } from "./services";
 import { firstName, readStay, Stay } from "./guest";
 
 export type Kind = "food" | "essentials";
@@ -24,11 +25,13 @@ export type Dish = {
   base_price: number | null;
   day_and_night: boolean;
   kind: Kind;
+  service: Service | null; // what the guest is asked, null for a dish
 };
 
 type Db = Pick<PoolClient, "query">;
 
-// Everything with a price, also what is switched off. Included meals are never sold here.
+// Everything with a price and every service, some of which are free. Also what is switched off. Included meals
+// are never sold here.
 export async function readDishes(db: Db = pool): Promise<Dish[]> {
   const { rows } = await db.query(
     `SELECT i.*, c.category, c.sequence
@@ -37,13 +40,14 @@ export async function readDishes(db: Db = pool): Promise<Dish[]> {
   );
   const meals = getMealItemIds();
   return rows
-    .filter((row: any) => Number(row.price) > 0 && !meals.includes(row.item_id))
+    .filter((row: any) => (Number(row.price) > 0 || isService(row)) && !meals.includes(row.item_id))
     .map((row: any) => ({
       ...row,
       price: Number(row.price),
       final: finalPrice(row.price),
       time_to_prepare: Number(row.time_to_prepare) || 0,
-      kind: row.category.trim().toLowerCase() === "essentials" ? "essentials" : "food",
+      kind: isService(row) ? "essentials" : "food",
+      service: isService(row) ? row.service ?? NEW_SERVICE : null,
     }));
 }
 
@@ -126,7 +130,8 @@ export async function readMenu(stay: Stay | null) {
       orderable: now.canOrder(dish.day_and_night),
       from: now.canOrder(dish.day_and_night) ? null : fromLabel(now, dish.day_and_night),
     })),
-    essentials: onSale.filter((dish) => dish.kind === "essentials").map(card),
+    services: servicesForMenu(all, stay),
+    essentials: onSale.filter((dish) => dish.service && dish.price > 0).map(card), // for pages from before the services
     offers: offersForMenu(offers, all, readyNow(food, now, ranking)),
     buffets: settings.buffets.filter((buffet) => buffet.days !== "off"),
     snow: settings.snow,

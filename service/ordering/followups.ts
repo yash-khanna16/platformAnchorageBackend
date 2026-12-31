@@ -4,13 +4,19 @@ import pool, { withTransaction } from "../../db";
 import { guestName } from "../../models/guestDetailsSql";
 import { firstName, Stay } from "./guest";
 import { isRealEmail, sendCheckInEmail, sendTeaTimeEmail, sendThankYouEmail, whyNotSent } from "./mail";
-import { readTreat, Treat } from "./menu";
+import { readDishes, readTreat, Treat } from "./menu";
 import { readClock, span, startOfDay } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { priorityQueue } from "../priorityqueue";
 
 const MINUTE = 60 * 1000;
 const CHECK_IN_EMAIL_DELAY = 35 * MINUTE;
+
+// Towels or a car are orders too, but whoever asked for them may not have seen the menu.
+const NO_FOOD_YET = `NOT EXISTS (
+  SELECT 1 FROM orders o JOIN order_details d ON d.order_id::text = o.order_id::text
+  WHERE o.booking_id = s.booking_id AND lower(trim(d.category)) IS DISTINCT FROM 'essentials'
+)`;
 
 // ---- 35 minutes after the online check-in
 
@@ -64,8 +70,7 @@ export async function checkInEmail(booking_id: string): Promise<boolean> {
     `SELECT s.booking_id, trim(s.room) AS room, s.checkin, s.checkout, coalesce(s.guest_email, '') AS email,
        coalesce(${guestName("s", "g")}, '') AS name, '' AS phone, 'now' AS state
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email
-     WHERE s.booking_id = $1 AND s.checkout > now()
-       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.booking_id = s.booking_id)`,
+     WHERE s.booking_id = $1 AND s.checkout > now() AND ${NO_FOOD_YET}`,
     [booking_id]
   );
   const stay: Stay | undefined = rows[0];
@@ -73,7 +78,8 @@ export async function checkInEmail(booking_id: string): Promise<boolean> {
 
   const treat = await readTreat(stay);
   if (!treat) return false;
-  await sendCheckInEmail(stay.email.trim(), firstName(stay.name) ?? "there", stay.room, treat);
+  const services = (await readDishes()).some((dish) => dish.service && dish.available);
+  await sendCheckInEmail(stay.email.trim(), firstName(stay.name) ?? "there", stay.room, treat, services);
   return true;
 }
 
@@ -108,7 +114,7 @@ export async function guestsAtTeaTime(at = Date.now()): Promise<{ stay: Stay; tr
      FROM stays s
      WHERE s.checkin < now() - interval '1 hour' AND s.checkout > now() + interval '1 hour'
        AND ${OWN_ADDRESS}
-       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.booking_id = s.booking_id)
+       AND ${NO_FOOD_YET}
        AND NOT EXISTS (
          SELECT 1 FROM stays other JOIN settings sent ON sent.key = 'tea_time_email:' || other.booking_id WHERE other.email = s.email
        )

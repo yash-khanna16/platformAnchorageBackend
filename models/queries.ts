@@ -35,7 +35,9 @@ JOIN
 LEFT JOIN
     guests g ON b.guest_email = g.email
 JOIN
-    order_details od ON o.order_id = od.order_id;
+    order_details od ON o.order_id = od.order_id
+WHERE
+    od.price > 0 OR lower(trim(od.category)) IS DISTINCT FROM 'essentials'; -- a free service is not on the bill
 `;
 
 
