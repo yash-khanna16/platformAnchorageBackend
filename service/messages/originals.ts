@@ -123,6 +123,9 @@ const message = (given: Pick<Text, "name" | "at" | "text"> & Partial<Text>): Tex
   ...given,
 });
 
+// What a message of their own begins with.
+export const NEW = message({ name: "", at: "before_arrival", unit: "days", text: HELLO + REGARDS });
+
 // The welcome is the front desk's own text, so the front desk decides when it goes out.
 export const ORIGINALS: Record<string, Text> = {
   welcome: message({

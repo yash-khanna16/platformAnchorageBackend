@@ -3,12 +3,11 @@ import pool from "../../db";
 import { getCompanyNames } from "../../models/analyticsmodel";
 import { mergeCompanies } from "../companynames";
 import { approvalStates } from "./approval";
-import { CASES, Case, madeUpGuest, preview } from "./example";
-import { about, CONDITIONS, FILL_INS, LINES, MOMENTS, Moment, OPENS, ORIGINALS } from "./originals";
+import { CASES, Case, examples, preview } from "./example";
+import { about, CONDITIONS, FILL_INS, LINES, MOMENTS, Moment, NEW, OPENS, ORIGINALS } from "./originals";
 import { messageSettings } from "./settings";
 import { isOwn, problemsWith, readMessage, readTexts } from "./texts";
 import { isConnected, trouble } from "./whatsapp";
-import { write } from "./write";
 
 // To pick from, for the condition "Company is …".
 async function companies(): Promise<string[]> {
@@ -26,8 +25,8 @@ async function companies(): Promise<string[]> {
 export async function readMessagesPage() {
   const [messages, settings, companyList] = await Promise.all([readTexts(), messageSettings(), companies()]);
   const states = await approvalStates(messages, settings);
-  const example = write({ text: Object.keys(FILL_INS).map((word) => `{${word}}`).join("\n"), button: null }, madeUpGuest("after_arrival", ["email_known"]), settings).values;
   const { name, number, address } = settings;
+  const example: Record<string, string> = { ...examples(settings), house: name, number, address };
   return {
     connected: isConnected,
     trouble,
@@ -40,11 +39,12 @@ export async function readMessagesPage() {
       approval: states.get(message.kind) ?? null,
     })),
     moments: Object.keys(MOMENTS).map((at) => ({ at, ...about(at as Moment) })),
-    fill_ins: Object.entries(FILL_INS).map(([word, label]) => ({ word, label, example: { ...example, house: name, number, address }[word] ?? "" })),
+    fill_ins: Object.entries(FILL_INS).map(([word, label]) => ({ word, label, example: example[word] ?? "" })),
     lines: Object.entries(LINES).map(([word, label]) => ({ word, label })),
     conditions: Object.entries(CONDITIONS).map(([what, one]) => ({ what, value: null, ...one })),
     opens: Object.entries(OPENS).map(([opens, { words, button }]) => ({ opens, words, button })),
     companies: companyList,
+    new_one: NEW,
   };
 }
 

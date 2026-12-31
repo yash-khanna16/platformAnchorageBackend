@@ -2,7 +2,7 @@
 // before it approves a text.
 import { DAY, MINUTE, startOfDay } from "../ordering/hours";
 import type { Arrival } from "./arrivals";
-import { about, Moment, Text } from "./originals";
+import { about, FILL_INS, Moment, Text } from "./originals";
 import { fits } from "./who";
 import { House, write, Written } from "./write";
 
@@ -56,6 +56,10 @@ export function madeUpGuest(at: Moment, cases: Case[] = [], today = startOfDay(D
 const TOLD = ["car", "driver", "checkin"];
 const canBe = ({ at, who, text }: Text, guest: Arrival) =>
   fits(who.filter(({ what }) => TOLD.includes(what)), guest, 60) && !(about(at).car && text.includes("{driver}") && !guest.trip?.driver); // such a one waits for the driver
+
+// What each fill-in says about the made-up guest.
+export const examples = (house: House) =>
+  write({ text: Object.keys(FILL_INS).map((word) => `{${word}}`).join("\n"), button: null }, madeUpGuest("after_arrival", ["email_known"]), house, startOfDay(Date.now()) + AFTERNOON).values;
 
 const reads = ({ text, button }: Written) => JSON.stringify([text, button]);
 
