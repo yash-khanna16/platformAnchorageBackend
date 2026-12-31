@@ -286,6 +286,11 @@ export async function editBookingData(bookingData: {
       throw new BookingRefused(`This guest is in room ${stored.room} by now. Please reload the page.`);
     }
     previousEmail = stored.guest_email;
+    // The forms only have whole minutes. A time that nobody changed keeps its seconds: they join the two
+    // parts of a stay that changed rooms (see below).
+    const untouched = (typed: Date, saved: Date) => (typed.getTime() === wholeMinute(saved.getTime()) ? saved : typed);
+    bookingData.checkin = untouched(bookingData.checkin, stored.checkin);
+    bookingData.checkout = untouched(bookingData.checkout, stored.checkout);
     const newRoom = bookingData.room !== stored.room;
     changedRooms = newRoom && stored.checkin <= now && bookingData.checkin <= now && bookingData.checkout > now;
     // A guest who is late and still on the way has not been in the old room.
@@ -294,8 +299,7 @@ export async function editBookingData(bookingData: {
     await lockRoom(bookingData.room, client);
     const stay = { room: bookingData.room, checkin: changedRooms ? now : bookingData.checkin, checkout: bookingData.checkout };
     const others = (await findConflict(stay, client)).rows.filter((other: any) => other.booking_id !== bookingData.bookingId);
-    // Online check-in saves the second a guest arrived, the form only the minute.
-    const before = newRoom ? undefined : { checkin: new Date(wholeMinute(stored.checkin.getTime())), checkout: stored.checkout };
+    const before = newRoom ? undefined : { checkin: stored.checkin, checkout: stored.checkout };
     const clash = websiteClash(bookingData.room, { ...stay, remarks: bookingData.remarks, website_code }, others, before);
     if (clash) throw new BookingRefused(clash);
     const accepted = newRoom && bookingData.fullRoomAccepted === true;

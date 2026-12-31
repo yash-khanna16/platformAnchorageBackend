@@ -5,6 +5,7 @@
 import { randomBytes, randomInt, randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
+import { hasArrived } from "../../models/guestDetailsSql";
 import { addBooking, fetchBookingDetails, lockRoom } from "../../models/guestmodel";
 import { deleteMealsOfBooking } from "../../models/queries";
 import { tellStaffMealsChanged } from "../../socket";
@@ -12,11 +13,11 @@ import { deleteMovementByBookingIdService } from "../movementservice";
 import { BadInput } from "../ordering/errors";
 import { noEmail } from "../ordering/mail";
 import { priorityQueue } from "../priorityqueue";
-import { addDays, count, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
+import { addDays, dayOf, hoursOf, tonight } from "./days";
 import { House, readHouse, whoSleeps } from "./house";
 import { planEmails } from "./outbox";
-import { addUp, divide, freeRooms, isOpen, Part, quoteFor, readStock, Stock } from "./rooms";
-import { Plan, priceOn, readSettings, WebsiteSettings } from "./settings";
+import { addUp, agreedPrices, divide, freeRooms, isOpen, Part, quoteFor, readStock, Stock, toCollect } from "./rooms";
+import { Plan, readSettings, WebsiteSettings } from "./settings";
 import type { Source } from "./source";
 
 type Db = Pick<PoolClient, "query">;
@@ -62,10 +63,10 @@ const SELECT = `
     SELECT json_agg(json_build_object(
       'booking_id', r.booking_id, 'room', r.room, 'guests', r.guests, 'prices', r.prices, 'from', r.check_in, 'to', r.check_out,
       'there', b.booking_id IS NOT NULL OR l.booking_id IS NOT NULL,
-      'arrived', b.document_url IS NOT NULL,
+      'arrived', ${hasArrived("b", "a")},
       'leaves', coalesce(b.checkout, l.checkout)
     ) ORDER BY r.nr) AS rooms
-    FROM website_rooms r LEFT JOIN bookings b USING (booking_id) LEFT JOIN logs l USING (booking_id)
+    FROM website_rooms r LEFT JOIN bookings b USING (booking_id) LEFT JOIN logs l USING (booking_id) LEFT JOIN arrivals a USING (booking_id)
     WHERE r.website_id = w.id AND NOT r.removed
   ) r ON true`;
 
@@ -78,14 +79,8 @@ function stateOf(cancelled: boolean, rooms: Room[], from: string, { house, now }
   return rooms.some((room) => room.arrived) || tonight(now, house.times) > from ? "inside" : "confirmed";
 }
 
-// The prices agreed when booking. Nights the desk added later cost what they cost now.
-function totalOf({ rooms, type, plan }: { rooms: Room[]; type: string; plan: Plan }, { house, settings }: Facts): number {
-  const nights = rooms.flatMap(({ guests, prices, from, to }) => {
-    const agreed = Object.values(prices);
-    return nightsOf(from, to).map((night) => prices[night] ?? priceOn(settings, type, plan, guests, night) ?? agreed[agreed.length - 1]);
-  });
-  return addUp(house, nights).total;
-}
+const totalOf = ({ rooms, ...booking }: { rooms: Room[]; type: string; plan: Plan }, { house, settings }: Facts): number =>
+  addUp(house, rooms.flatMap((room) => Object.values(agreedPrices(settings, booking, room, room.from, room.to)))).total;
 
 function toBooking({ status, ...row }: any, facts: Facts): Booking {
   const rooms: Room[] = row.rooms;
@@ -263,7 +258,7 @@ async function newCode(db: Db): Promise<string> {
   }
 }
 
-// What the desk sees. "Rs", because the printed check-in form has no rupee sign.
+// What the desk sees.
 async function writeRows(db: Db, input: NewBooking, code: string, rooms: (Part & { room: string })[], { house, now }: Stock) {
   const { checkin, checkout } = hoursOf(input.from, input.to, now, house.times);
   for (const [index, { room, guests, prices }] of rooms.entries()) {
@@ -273,7 +268,7 @@ async function writeRows(db: Db, input: NewBooking, code: string, rooms: (Part &
       rooms.length > 1 && `room ${index + 1} of ${rooms.length}`,
       whoSleeps(house, input.type, [guests]),
       input.plan === "breakfast" && "breakfast included",
-      `collect Rs ${addUp(house, Object.values(prices)).total.toLocaleString("en-IN")} for ${count(nightsBetween(input.from, input.to), "night")}`,
+      toCollect(house, prices),
     ];
     // Only the first room carries the email, or every email about the stay would come once per room.
     const email = index === 0 ? input.email : noEmail();

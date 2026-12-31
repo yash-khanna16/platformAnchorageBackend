@@ -48,6 +48,7 @@ export function madeUpGuest(at: Moment, cases: Case[] = [], today = startOfDay(D
       is("no_trip") && !car
         ? null
         : { id: null, at: new Date(today + 15.5 * HOUR), place: "airport t3", driver: is("no_driver") ? null : "Suresh", driver_phone: "98000 00002", car: chosen ? "Innova" : null, number: chosen ? "DL 1AB 1234" : null },
+    ordered: null,
     sent: {},
   };
 }

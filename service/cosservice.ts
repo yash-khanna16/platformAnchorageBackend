@@ -44,7 +44,7 @@ import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType
 import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
-import { isRealEmail, sendCancellationEmail, sendConfirmedEmail, sender, sendOrderEmail, sendRefusedEmail } from "./ordering/mail";
+import { isRealEmail, sendCancellationEmail, sendConfirmedEmail, sendDeliveredEmail, sendOrderEmail, sendRefusedEmail } from "./ordering/mail";
 import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
@@ -67,19 +67,6 @@ const transporter = nodemailer.createTransport({
   auth: {
     user: process.env.NODE_MAIL_USER,
     pass: process.env.NODEMAILER_PASSWORD,
-  },
-});
-
-const transporterCOS = nodemailer.createTransport({
-  // service: "gmail", // You can use any email service
-  // remember to change before pushing code
-  // host: "smtp.mailgun.org",
-  // port: 465,
-  host: "us3.smtp.mailhostbox.com",
-  port: 587,
-  auth: {
-    user: process.env.COS_EMAIL_USER,
-    pass: process.env.COS_EMAIL_PASSWORD,
   },
 });
 
@@ -686,95 +673,6 @@ export async function updateOrderStatusService(orderid: string, status: string) 
     sendDeliveredEmail(orderid).catch((error) => console.log("Error sending mail: ", error));
   }
   return { message: "Order status updated successfully", status, changed: true };
-}
-
-async function sendDeliveredEmail(orderid: string) {
-  const order = await fetchOrder(orderid);
-  if (!order || isRequest(order.items) || !isRealEmail(order.guest_email)) return;
-
-  const mailOptions = {
-    from: sender(process.env.COS_EMAIL),
-    to: order.guest_email.trim(),
-    subject: `Items Delivered - [Order #${order.order_id}]`,
-    html: `
-      <!DOCTYPE html>
-      <html lang="en">
-      <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Item Delivered</title>
-      </head>
-      <body style="font-family: Arial, sans-serif; color: #333; margin: 0; padding: 0;">
-          <table width="100%" cellpadding="0" cellspacing="0" border="0">
-              <tr>
-                  <td align="center" style="padding: 20px;">
-                      <table width="600" cellpadding="0" cellspacing="0" border="0" style="background-color: #ffffff; border: 1px solid #ddd;">
-                          <tr>
-                              <td style="padding: 20px; text-align: center;">
-                                  <img src="https://drive.usercontent.google.com/download?id=10uMrHQslBy2zOrWxaQ03nAvSbwTQZiQZ" alt="Anchorage" style="max-width: 80px; height: auto; margin-bottom: 20px;">
-                                  <h1 style="margin: 0; color: #333;">Your Items have been Delivered!</h1>
-                                  <p style="margin: 10px 0 20px; color: #777;">Order #${order.order_id}</p>
-                              </td>
-                          </tr>
-                          <tr>
-                              <td style="padding: 20px;">
-                                  <p style="margin: 10px 0; color: #555;">Dear ${order.guest_name},</p>
-                                  <p style="margin: 10px 0; color: #555;">We are happy to inform you that your order has been successfully delivered to your room <strong>${
-                                    order.room
-                                  }</strong>.</p>
-                                  <p style="margin: 10px 0; color: #555;">Here is a summary of your order:</p>
-                              </td>
-                          </tr>
-                          <tr>
-                              <td style="padding: 20px;">
-                                  <h3 style="color: #333;">Order Summary</h3>
-                                  <ul style="margin: 0; padding: 0; list-style-type: none;">
-                                      ${order.items
-                                        .map(
-                                          (item) => `
-                                          <li style="margin: 10px 0;">
-                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price} + GST
-                                              <br>
-                                              <em>${item.description}</em>
-                                          </li>
-                                      `
-                                        )
-                                        .join("")}
-                                  </ul>
-                              </td>
-                          </tr>
-                          <tr>
-                              <td style="padding: 20px;">
-                                  <p style="margin: 10px 0; color: #555;">If your order has not been delivered, please contact the front desk immediately at <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a>.</p>
-                                  <p style="margin: 10px 0; color: #555;">For any other questions or issues, feel free to reach out to us as well:</p>
-                                  <p style="margin: 10px 0; color: #555;">
-                                      <strong>Customer Support:</strong> <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a><br>
-                  
-                                  </p>
-                                  <p style="margin: 10px 0; color: #555;">Thank you for choosing Anchorage. We look forward to serving you again!</p>
-                              </td>
-                          </tr>
-                          <tr>
-                              <td style="padding: 20px; text-align: center; background-color: #f4f4f4;">
-                                  <p style="margin: 0; color: #777;">Anchorage | <a href="tel:+91 8287340468" style="color: #0073e6;">+91 8287340468</a></p>
-                              </td>
-                          </tr>
-                      </table>
-                  </td>
-              </tr>
-          </table>
-      </body>
-      </html>
-    `,
-  };
-
-  transporterCOS.sendMail(mailOptions, (error, info) => {
-    if (error) {
-      console.log("Error sending email:", error);
-    } else {
-      console.log("Email sent to: ", order.guest_email, " response: ", info.response);
-    }
-  });
 }
 
 export async function updateItemService(itemDetails: itemDetailsType) {

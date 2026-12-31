@@ -5,9 +5,11 @@
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { isRealEmail } from "../ordering/mail";
-import { dayAfterChange, dayOf, range, tonight, wholeMinute } from "./days";
+import { arrivalFrom, dayAfterChange, dayOf, hoursOf, range, tonight, wholeMinute } from "./days";
 import { readHouse } from "./house";
 import { planEmails } from "./outbox";
+import { agreedPrices, toCollect } from "./rooms";
+import { readSettings } from "./settings";
 
 type Db = Pick<PoolClient, "query">;
 type Time = { checkin: Date; checkout: Date };
@@ -51,13 +53,35 @@ export async function websiteCodeOf(booking_id: string, db: Db): Promise<string 
 }
 
 // In SQL, for emails that speak of the stay: website guests who didn't come give no word, and the desk
-// leaves the booking as it is. With one ID photo in any of their rooms they are here.
+// leaves the booking as it is. With one ID photo in any of their rooms they are here, or were already in
+// the car to us: a forgotten tap on Arrived is more likely than somebody who turns round.
 export const neverCame = (booking_id: string) => `EXISTS (
   SELECT 1 FROM website_rooms mine WHERE mine.booking_id = ${booking_id} AND NOT EXISTS (
     SELECT 1 FROM website_rooms every LEFT JOIN bookings b USING (booking_id) LEFT JOIN logs l USING (booking_id)
     WHERE every.website_id = mine.website_id AND coalesce(b.document_url, l.document_url) IS NOT NULL
   )
 )`;
+
+// What website guests told us about their arrival, by booking.
+export type Coming = { from: number | null; pick_up: string | null };
+
+export async function readComing(booking_ids: string[]): Promise<Map<string, Coming>> {
+  const { rows } = await pool.query(
+    `SELECT r.booking_id, r.check_in::text AS day, w.arrival, w.created_at, s.checkin,
+       CASE WHEN r.nr = (SELECT min(nr) FROM website_rooms o WHERE o.website_id = r.website_id AND NOT o.removed) THEN w.pick_up->>'name' END AS pick_up
+     FROM website_rooms r JOIN website_bookings w ON w.id = r.website_id JOIN bookings s ON s.booking_id = r.booking_id
+     WHERE r.booking_id = ANY($1)`,
+    [booking_ids]
+  );
+  if (rows.length === 0) return new Map();
+  const { times } = await readHouse();
+  return new Map(
+    rows.map(({ booking_id, day, arrival, created_at, checkin, pick_up }: any) => {
+      const asBooked = hoursOf(day, day, created_at.getTime(), times).checkin.getTime() === checkin.getTime();
+      return [booking_id, { from: asBooked ? arrivalFrom(day, arrival, times) : null, pick_up }]; // else the desk knows better
+    })
+  );
+}
 
 // For the audit log.
 export async function guestOfCode(code: string): Promise<{ name?: string; phone?: string }> {
@@ -67,25 +91,29 @@ export async function guestOfCode(code: string): Promise<{ name?: string; phone?
 
 type Stay = Time & { room: string; name: string; phone: string; email: string };
 
-// The desk changed a stay. The guest pays for the days it has now, and hears from us at the address
-// it has now. If the desk corrected that address, the confirmation goes out once more.
+// The desk changed a stay. The guest pays for the days it has now, also in Remarks, and hears from us at
+// the address it has now. If the desk corrected that address, the confirmation goes out once more.
 export async function followOnWebsite(booking_id: string, before: Stay, after: Stay, db: Db): Promise<void> {
   const { rows } = await db.query(
-    `SELECT website_id, check_in::text AS from, check_out::text AS to,
-       nr = (SELECT min(nr) FROM website_rooms o WHERE o.website_id = r.website_id AND NOT o.removed) AS first
-     FROM website_rooms r WHERE booking_id = $1`,
+    `SELECT r.website_id, r.guests, r.prices, r.check_in::text AS from, r.check_out::text AS to, w.type, w.plan,
+       r.nr = (SELECT min(nr) FROM website_rooms o WHERE o.website_id = r.website_id AND NOT o.removed) AS first
+     FROM website_rooms r JOIN website_bookings w ON w.id = r.website_id WHERE r.booking_id = $1`,
     [booking_id]
   );
   if (!rows[0]) return;
-  const { website_id, from, to, first } = rows[0];
-  const { times } = await readHouse(db);
+  const { website_id, first, ...stay } = rows[0];
+  const [house, settings] = [await readHouse(db), await readSettings(db)];
+  const { times } = house;
   const same = (a: Date, b: Date) => wholeMinute(a.getTime()) === wholeMinute(b.getTime()); // the forms have no seconds
-  await db.query("UPDATE website_rooms SET room = $2, check_in = $3, check_out = $4 WHERE booking_id = $1", [
-    booking_id,
-    after.room,
-    same(before.checkin, after.checkin) ? from : dayAfterChange(from, after.checkin.getTime(), times, (time) => tonight(time, times)),
-    same(before.checkout, after.checkout) ? to : dayAfterChange(to, after.checkout.getTime(), times, dayOf),
+  const from = same(before.checkin, after.checkin) ? stay.from : dayAfterChange(stay.from, after.checkin.getTime(), times, (time) => tonight(time, times));
+  const to = same(before.checkout, after.checkout) ? stay.to : dayAfterChange(stay.to, after.checkout.getTime(), times, dayOf);
+  const prices = agreedPrices(settings, stay, stay, from, to);
+  await db.query("UPDATE website_rooms SET room = $2, check_in = $3, check_out = $4, prices = prices || $5::jsonb WHERE booking_id = $1", [
+    booking_id, after.room, from, to, JSON.stringify(prices),
   ]);
+  // Only the sum we wrote ourselves. What the desk wrote stays.
+  const [old, now] = [toCollect(house, agreedPrices(settings, stay, stay, stay.from, stay.to)), toCollect(house, prices)];
+  if (now !== old) await db.query("UPDATE bookings SET remarks = replace(remarks, $2, $3) WHERE booking_id = $1", [booking_id, old, now]);
   if (!first) return; // the other rooms are for friends, with names of their own
   for (const field of ["name", "phone", "email"] as const) {
     if (after[field] === before[field] || (field === "email" && !isRealEmail(after.email))) continue;

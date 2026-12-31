@@ -103,6 +103,20 @@ export async function addMovementModel(details: movementDetailsType) {
   }
 }
 
+// The same people from the same place at the same time, with the same driver and car.
+export async function isSavedAlready({ pickup_location, pickup_time, drop_location, driver, car_number, passengers }: movementDetailsType): Promise<boolean> {
+  const { rows } = await pool.query(
+    `SELECT array_agg(coalesce(p.booking_id, e.name, '')) AS people
+     FROM movement m JOIN passengers p USING (movement_id) LEFT JOIN external_passenger e USING (passenger_id)
+     WHERE m.pickup_time = $1 AND m.pickup_location = $2 AND m.drop_location = $3 AND m.driver = $4 AND m.car_number = $5
+     GROUP BY m.movement_id`,
+    [pickup_time, pickup_location, drop_location, driver, car_number]
+  );
+  const same = (people: string[]) => [...people].sort().join("\n");
+  const people = passengers.map(({ booking_id, name }) => booking_id || name || "");
+  return rows.some((trip: { people: string[] }) => same(trip.people) === same(people));
+}
+
 export async function checkConflict(
   driver: string,
   car: string,

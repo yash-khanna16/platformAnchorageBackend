@@ -55,6 +55,7 @@ export async function readArrivalsPage(at: number, now = Date.now()) {
       back,
       arrived_at,
       trip: shownTrip(guest.trip),
+      ordered: guest.ordered,
       has_email: isRealEmail(guest.email) || !sendsEmail, // without the booking confirmation nobody misses it
       to: numberOf(guest, companies),
       next: next && { ...next, tap: needsTap(next, all, settings, now) },

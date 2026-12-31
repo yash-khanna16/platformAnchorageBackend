@@ -5,12 +5,13 @@
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
 import { getCompanyNames } from "../../models/analyticsmodel";
-import { guestCompany, guestName, guestPhone } from "../../models/guestDetailsSql";
+import { guestCompany, guestName, guestPhone, hasArrived } from "../../models/guestDetailsSql";
 import { tellStaffMealsChanged } from "../../socket";
 import { letters, OtherName } from "../companynames";
 import { BadInput } from "../ordering/errors";
 import { planCheckInEmail } from "../ordering/followups";
 import { MINUTE } from "../ordering/hours";
+import { readComing } from "../website/portal";
 import { whatsAppNumber } from "./phone";
 import { messageSettings } from "./settings";
 import { readTrips, Said, Trip, tripOf } from "./trips";
@@ -38,14 +39,23 @@ export type Arrival = {
   arrived_at: Date | null;
   arrival_noted: boolean; // false for whoever was here before there was this page
   trip: Trip | null; // the hotel car that brings the guest to us
+  ordered: string | null; // from where a website guest wants to be fetched, as long as there is no trip
   sent: Record<string, Sent>;
 };
 
-// Whoever has an ID and no time for it checked in at the front desk before there was the personal link.
-export const HAS_ARRIVED = "CASE WHEN a.checked_in_at IS NULL THEN s.document_url IS NOT NULL ELSE a.arrived_at IS NOT NULL END";
-
 const STAY = "booking_id, room, checkin, checkout, guest_email, guest_name, guest_phone, guest_company, document_url, document_url_back";
 const ALSO_ENDED = `(SELECT ${STAY} FROM bookings UNION ALL SELECT ${STAY} FROM logs)`;
+
+// When a guest who changed rooms first came, once or several times ago: the time in an old room ended at
+// the very moment the next one began (see editBookingData).
+const CHANGED_ROOMS = `
+  WITH RECURSIVE left_room AS (
+    SELECT checkin, checkout FROM ${ALSO_ENDED} past WHERE extract(second FROM checkout) <> 0 AND checkin < checkout
+  ), came AS (
+    SELECT checkout AS moved, checkin FROM left_room
+    UNION SELECT came.moved, earlier.checkin FROM came JOIN left_room earlier ON earlier.checkout = came.checkin
+  )
+  SELECT moved, min(checkin) AS checkin FROM came GROUP BY moved`;
 
 async function readStays(which: string, values: unknown[], now: number, from = "bookings"): Promise<Arrival[]> {
   const { rows }: { rows: Arrival[] } = await pool.query(
@@ -53,26 +63,24 @@ async function readStays(which: string, values: unknown[], now: number, from = "
        trim(s.room) AS room, trim(coalesce(s.guest_email, '')) AS email, trim(coalesce(${guestPhone("s", "g")}, '')) AS phone,
        a.booked_at, coalesce(before.checkin, s.checkin) AS arrives, s.checkin, s.checkout, extract(second FROM s.checkout) <> 0 AS changed_rooms,
        s.document_url AS front, s.document_url_back AS back, a.photo_refused_at,
-       CASE WHEN ${HAS_ARRIVED} THEN coalesce(a.arrived_at, s.checkin) END AS arrived_at, a.arrived_at IS NOT NULL AS arrival_noted,
+       CASE WHEN ${hasArrived("s", "a")} THEN coalesce(a.arrived_at, s.checkin) END AS arrived_at, a.arrived_at IS NOT NULL AS arrival_noted,
        (SELECT coalesce(jsonb_object_agg(kind, jsonb_build_object('state', state, 'at', at, 'details', details, 'car', car)), '{}')
         FROM messages WHERE booking_id = s.booking_id) AS sent
      FROM ${from} s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
-       LEFT JOIN (
-         -- the stay in the old room ended at the very moment this one began (see editBookingData)
-         SELECT checkout, guest_name, min(checkin) AS checkin FROM ${ALSO_ENDED} past
-         WHERE extract(second FROM checkout) <> 0 GROUP BY checkout, guest_name
-       ) before ON before.checkout = s.checkin AND before.guest_name IS NOT DISTINCT FROM s.guest_name
+       LEFT JOIN (${CHANGED_ROOMS}) before ON before.moved = s.checkin
      WHERE ${which}
      ORDER BY arrives, s.booking_id`,
     values
   );
-  const [trips, { houses }, names] = await Promise.all([readTrips(rows.map((guest) => guest.booking_id)), messageSettings(), getCompanyNames()]);
+  const ids = rows.map((guest) => guest.booking_id);
+  const [trips, coming, { houses }, names] = await Promise.all([readTrips(ids), readComing(ids), messageSettings(), getCompanyNames()]);
   const nameOf = new Map<string, string>(names.rows.map(({ typed, company }: OtherName) => [letters(typed), company])); // one company in several spellings
-  return rows.map((guest) => ({
-    ...guest,
-    company: nameOf.get(letters(guest.company)) ?? guest.company,
-    trip: tripOf(trips.get(guest.booking_id) ?? [], guest.arrives, Boolean(guest.arrived_at), houses, now),
-  }));
+  return rows.map((guest) => {
+    const { from, pick_up } = (!guest.arrived_at && coming.get(guest.booking_id)) || { from: null, pick_up: null };
+    const arrives = new Date(Math.max(guest.arrives.getTime(), from ?? 0));
+    const trip = tripOf(trips.get(guest.booking_id) ?? [], arrives, Boolean(guest.arrived_at), houses, now);
+    return { ...guest, arrives, company: nameOf.get(letters(guest.company)) ?? guest.company, trip, ordered: trip ? null : pick_up };
+  });
 }
 
 // Everybody who is here or still comes.

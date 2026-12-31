@@ -292,6 +292,17 @@ function aboutRequest(rows: any[]) {
   return { what, when, whole: when ? `${what}, ${when}` : what, total: billOf(rows, rows[0]).total };
 }
 
+// What an order costs, in the same words in every email about it.
+function whatItCosts(rows: any[]) {
+  const { gst, saving, total } = billOf(rows, { ...rows[0], platform_fee: 0, platform_fee_gst: 0 });
+  return list(
+    rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
+      (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
+      (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
+      row("Total", `₹${total}`, true)
+  );
+}
+
 // The confirmation, for orders from the guest app and from the front desk. The owner and
 // the front desk always get it, also when the guest has no email. A guest who asked the front desk for
 // something hears once it is confirmed, and nobody gets an email about free towels.
@@ -302,7 +313,6 @@ export async function sendOrderEmail(order_id: string) {
   if (request?.total === 0) return;
 
   const placed = Number(order.created_at);
-  const { gst, saving, total } = billOf(rows, { ...order, platform_fee: 0, platform_fee_gst: 0 });
   const minutes = Math.max(0, ...rows.map((item: any) => Number(item.time_to_prepare) || 0));
   const ready = placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000;
 
@@ -322,15 +332,30 @@ export async function sendOrderEmail(order_id: string) {
         ? p(`Room <b>${esc(order.room)}</b>, ${esc(order.guest_name || "Guest")}, asks the front desk for this. Order <b>#${esc(order.order_id)}</b>, placed on ${day(placed)} at ${time(placed)}.`)
         : p(`Dear ${esc(order.guest_name || "Guest")},`) +
           p(`Thank you for your order. We have received order <b>#${esc(order.order_id)}</b> for room <b>${esc(order.room)}</b>, placed on ${day(placed)} at ${time(placed)}.`)) +
-        list(
-          rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
-            (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
-            (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
-            row("Total", `₹${total}`, true)
-        ) +
+        whatItCosts(rows) +
         (order.remarks ? p(`${request ? "Note" : "Your note"}: ${esc(order.remarks)}`) : "") +
         p(when) +
         (request ? "" : p(`For any change or question, ${askTheDesk}`) + p("Team Anchorage"))
+    ),
+  });
+}
+
+// The food is in the room.
+export async function sendDeliveredEmail(order_id: string) {
+  const rows = await readRows(order_id);
+  const { guest_name, guest_email, room } = rows[0];
+  if (isRequest(rows) || !isRealEmail(guest_email)) return;
+
+  await orderMail.sendMail({
+    from: sender(process.env.COS_EMAIL),
+    to: guest_email.trim(),
+    subject: `Items Delivered - [Order #${order_id}]`,
+    html: page(
+      p(`Dear ${esc(guest_name || "Guest")},`) +
+        p(`Your order <b>#${esc(order_id)}</b> was delivered to room <b>${esc(room)}</b>.`) +
+        whatItCosts(rows) +
+        p(`If something is missing, ${askTheDesk}`) +
+        p("Team Anchorage")
     ),
   });
 }

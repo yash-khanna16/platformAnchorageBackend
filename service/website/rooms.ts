@@ -4,7 +4,7 @@
 // whole stay.
 import type { PoolClient } from "pg";
 import pool from "../../db";
-import { addDays, arrivals, clock, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
+import { addDays, arrivals, clock, count, dayOf, hoursOf, nightsBetween, nightsOf, tonight } from "./days";
 import { House, readHouse, RoomType } from "./house";
 import { isClosed, Plan, priceOn, readSettings, settingsOf, takesOf, WebsiteSettings } from "./settings";
 
@@ -77,6 +77,19 @@ export function divide(settings: WebsiteSettings, type: string, plan: Plan, { fr
   return parts;
 }
 export const quoteFor = (house: House, parts: Part[]): Quote => addUp(house, parts.flatMap(({ prices }) => Object.values(prices)));
+
+// A room that is booked, for the days it has now: every night at the price agreed when booking. A night
+// the desk adds costs what it costs on the day it is added.
+export function agreedPrices(settings: WebsiteSettings, { type, plan }: { type: string; plan: Plan }, { guests, prices }: Part, from: string, to: string): Part["prices"] {
+  const agreed = Object.values(prices);
+  return Object.fromEntries(nightsOf(from, to).map((night) => [night, prices[night] ?? priceOn(settings, type, plan, guests, night) ?? agreed[agreed.length - 1]]));
+}
+
+// In Remarks. "Rs", because the printed check-in form has no rupee sign.
+export function toCollect(house: House, prices: Part["prices"]): string {
+  const nights = Object.values(prices);
+  return `collect Rs ${addUp(house, nights).total.toLocaleString("en-IN")} for ${count(nights.length, "night")}`;
+}
 
 // ---- What the website shows
 

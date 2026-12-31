@@ -65,13 +65,15 @@ export function startCheckInEmails() {
   look();
 }
 
-// Only while the free dish is still theirs, and only if they have not found the menu yet.
+// Only while the free dish is still theirs, and only if they have not found the menu yet. Whoever came
+// after tea time may have the same offer from that email already.
 export async function checkInEmail(booking_id: string): Promise<boolean> {
   const { rows } = await pool.query(
     `SELECT s.booking_id, trim(s.room) AS room, s.checkin, s.checkout, coalesce(s.guest_email, '') AS email,
        coalesce(${guestName("s", "g")}, '') AS name, '' AS phone, 'now' AS state
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email
-     WHERE s.booking_id = $1 AND s.checkout > now() AND ${NO_FOOD_YET}`,
+     WHERE s.booking_id = $1 AND s.checkout > now() AND ${NO_FOOD_YET}
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'tea_time_email:' || s.booking_id)`,
     [booking_id]
   );
   const stay: Stay | undefined = rows[0];
@@ -116,6 +118,7 @@ export async function guestsAtTeaTime(at = Date.now()): Promise<{ stay: Stay; tr
      WHERE s.checkin < now() - interval '1 hour' AND s.checkout > now() + interval '1 hour'
        AND ${OWN_ADDRESS}
        AND NOT ${neverCame("s.booking_id")}
+       AND NOT EXISTS (SELECT 1 FROM arrivals a WHERE a.booking_id = s.booking_id AND a.checked_in_at IS NOT NULL AND a.arrived_at IS NULL) -- still in the car
        AND ${NO_FOOD_YET}
        AND NOT EXISTS (
          SELECT 1 FROM stays other JOIN settings sent ON sent.key = 'tea_time_email:' || other.booking_id WHERE other.email = s.email

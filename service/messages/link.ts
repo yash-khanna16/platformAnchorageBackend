@@ -6,10 +6,9 @@
 import { createHmac } from "crypto";
 import type { PoolClient } from "pg";
 import pool from "../../db";
-import { guestName, guestPhone } from "../../models/guestDetailsSql";
+import { guestName, guestPhone, hasArrived } from "../../models/guestDetailsSql";
 import { firstName, oncePerPerson, personKey, shortNames, tokenFor } from "../ordering/guest";
 import { APP } from "../ordering/mail";
-import { HAS_ARRIVED } from "./arrivals";
 import { whatsAppNumber } from "./phone";
 
 const HOUR = 60 * 60 * 1000;
@@ -31,7 +30,7 @@ export async function behindLink(code: string, db: Pick<PoolClient, "query"> = p
   const { rows }: { rows: Traveller[] } = await db.query(
     `SELECT s.booking_id, trim(s.room) AS room, coalesce(${guestName("s", "g")}, '') AS name, ${guestPhone("s", "g")} AS phone, s.checkin,
        s.document_url IS NOT NULL AS checked_in,
-       ${HAS_ARRIVED} AS arrived,
+       ${hasArrived("s", "a")} AS arrived,
        (SELECT details FROM messages WHERE booking_id = s.booking_id AND kind = 'photo' AND state = 'saved') AS photos
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
      WHERE s.checkout > now()`

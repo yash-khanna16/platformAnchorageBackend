@@ -17,6 +17,11 @@ export const guestVessel = (b: string, g: string) => detail(`${b}.guest_vessel`,
 export const guestRank = (b: string, g: string) => detail(`${b}.guest_rank`, g, "rank");
 export const guestIdNumber = (b: string, g: string) => detail(`${b}.guest_id_number`, g, "id");
 
+// Guests can check in from the car, so having the ID is not the same as being here: then only the button
+// Arrived says it. Whoever has an ID and no time for it checked in at the front desk. `a`: the arrivals row.
+export const hasArrived = (b: string, a: string) =>
+  `CASE WHEN ${a}.checked_in_at IS NULL THEN ${b}.document_url IS NOT NULL ELSE ${a}.arrived_at IS NOT NULL END`;
+
 // All six, under the column names the frontends already use. When a query
 // selects `*` from both tables, put this AFTER the `*` so these values win
 // (node-postgres keeps the last column when two share a name).

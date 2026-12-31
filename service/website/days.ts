@@ -66,6 +66,11 @@ export function arrivals({ checkIn }: Times): { id: string; text: string }[] {
   }
   return [...parts, { id: "24", text: "After midnight" }];
 }
+// When it begins, from what was saved: such a text, after midnight with the date behind it. null if nobody said.
+export function arrivalFrom(day: string, saved: string | null, times: Times): number | null {
+  const part = arrivals(times).find(({ text }) => saved?.toLowerCase().startsWith(text.toLowerCase()));
+  return part ? startOf(day) + Number(part.id) * 60 * MINUTE : null;
+}
 
 // "1 night", "2 nights", "2 extra mattresses"
 export const count = (number: number, word: string): string => `${number} ${word}${number === 1 ? "" : word.endsWith("s") ? "es" : "s"}`;

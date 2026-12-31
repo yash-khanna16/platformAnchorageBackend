@@ -1,5 +1,5 @@
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
-import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchClashesModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
+import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchClashesModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel, isSavedAlready } from "../models/movementmodel";
 import { convertUTCToIST } from "./guestservice";
 import { numberOfDriver } from "./tripchoices";
 
@@ -68,6 +68,8 @@ export async function fetchEachPassengerService() {
 export async function addMovementService(details: movementDetailsType) {
   details.pickup_time = new Date(details.pickup_time).toISOString();
   details.return_time = new Date(details.return_time).toISOString();
+  // Saved a moment ago, and only the answer got lost on a bad line.
+  if (await isSavedAlready(details)) return { message: "Movement added successfully!" };
   const clashes = (await checkConflict(details.driver, details.car_number, details.pickup_time, details.return_time)).rows;
   if (clashes.length > 0) {
     return { message: "This driver or car already has a trip at that time. Please choose another one." };
