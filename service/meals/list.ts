@@ -31,9 +31,11 @@ const LOOK_BACK = 15; // days
 const eachMeal = <T>(work: (meal: Meal) => T) => ({ breakfast: work("breakfast"), lunch: work("lunch"), dinner: work("dinner") });
 
 const stays = `(
-  SELECT booking_id, room, checkin, checkout, guest_email, guest_name, guest_company FROM bookings
-  UNION ALL SELECT booking_id, room, checkin, checkout, guest_email, guest_name, guest_company FROM logs
+  SELECT booking_id, room, checkin, checkout, guest_email, guest_name, guest_company, breakfast FROM bookings
+  UNION ALL SELECT booking_id, room, checkin, checkout, guest_email, guest_name, guest_company, breakfast FROM logs
 )`;
+// A company's guests eat as agreed with the company. What a guest of the website booked, only the booking knows.
+const paidBreakfast = "CASE WHEN s.guest_company = 'WEBSITE' AND s.breakfast > 0 THEN ', breakfast included' ELSE '' END";
 
 type Stay = Omit<Guest, "meals"> & { changed_room: boolean };
 type MealRow = { booking_id: string; day: string; decided: string[]; [count: string]: any };
@@ -62,7 +64,7 @@ export async function readDay(day: string, at = Date.now(), db: Db = pool): Prom
   const all: Stay[] = (
     await db.query(
       `SELECT s.booking_id, coalesce(trim(s.room), '') AS room, s.checkin, s.checkout,
-         coalesce(trim(${guestName("s", "g")}), '') AS name, coalesce(${guestCompany("s", "g")}, '') AS company,
+         coalesce(trim(${guestName("s", "g")}), '') AS name, coalesce(${guestCompany("s", "g")}, '') || ${paidBreakfast} AS company,
          extract(second FROM s.checkout) > 0 AS changed_room -- the forms save whole minutes
        FROM ${stays} s LEFT JOIN guests g ON g.email = s.guest_email
        WHERE s.checkin < $1::date + 1 AND s.checkout >= $1::date - $2::int`,
