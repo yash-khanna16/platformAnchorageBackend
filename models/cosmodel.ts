@@ -71,7 +71,14 @@ export async function fetchAllItemsModel() {
 
 export async function putItemModel(itemDetails: itemDetailsType) {
   try {
-    const putItemQuery = `INSERT INTO items (item_id,name,description, price, type, category_id, available, time_to_prepare, base_price, service) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);`
+    // The same dish sent again, because the first answer got lost, is not added twice.
+    const putItemQuery = `
+      INSERT INTO items (item_id, name, description, price, type, category_id, available, time_to_prepare, base_price, service)
+      SELECT $1::varchar, $2::varchar, $3::varchar, $4::int, $5::varchar, $6::varchar, $7::boolean, $8::int, $9::int, $10::jsonb
+      WHERE NOT EXISTS (
+        SELECT 1 FROM items
+        WHERE (name, description, price, type, category_id) IS NOT DISTINCT FROM ($2::varchar, $3::varchar, $4::int, $5::varchar, $6::varchar)
+      )`;
     await pool.query(putItemQuery, [
       itemDetails.item_id,
       itemDetails.name,
