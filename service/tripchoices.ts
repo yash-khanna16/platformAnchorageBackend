@@ -1,5 +1,5 @@
 // What helps to plan a trip right where somebody is: on the page Arrivals, after a booking or in
-// Movement Info. The trip as a whole is saved in movementservice.ts.
+// Drivers and Cars. The trip as a whole is saved in movementservice.ts.
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../db";
 import { guestName } from "../models/guestDetailsSql";

@@ -250,7 +250,7 @@ export async function sendAsEmail(email: string, { subject, text, button: below,
   await stayMail.sendMail({ from: sender(process.env.NODE_MAIL_FROM_EMAIL), to: email, subject, html: page(paragraphs.join("")) });
 }
 
-// The welcome text is kept on the Emails page. Staff put these words where they belong.
+// The welcome text is kept on the page "Welcome email", which opens from Messages. Staff put these words where they belong.
 export function fillWelcomeText(content: string, booking: { name: string; booking_id: string; room: string }): string {
   return content
     .replace("Guest", () => booking.name)
