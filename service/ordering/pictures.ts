@@ -25,6 +25,8 @@ const files: Record<string, string> = {
   "f6c11c04-6897-4fc5-9aa4-11683220f177": "egg-curry",
   "ebad329b-849f-49c6-87ab-d93abefd6076": "veg-pulao",
   "1d9f7c08-8684-4d03-896d-ab7b4a15363c": "khichdi",
+  "9a944c92-5967-4ef2-b53a-01185174752d": "chicken-maggi",
+  "f7ef0651-55e9-4962-a448-bb484d21e38e": "veg-noodles",
 };
 
 // Where it lies in the guest app. Null for a dish without one, and when something else than chai is free.
