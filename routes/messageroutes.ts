@@ -18,9 +18,11 @@ import {
   tryOut,
   turn,
 } from "../controllers/messagecontroller";
+import { inOrder } from "../service/inOrder";
 
 // The messages to guests, under /api/admin/messages. Who may open what: messageRules.
 const router = Router();
+router.use(inOrder); // only what the page numbers, see service/inOrder.ts
 
 // Every page of the staff app
 router.get("/fetchWaiting", fetchWaiting);

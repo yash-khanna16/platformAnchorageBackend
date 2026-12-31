@@ -152,5 +152,11 @@ export async function forgetPhotos(booking_id: string) {
     }
     return rowCount;
   });
-  if (!done) throw new BadInput("This guest is here already. Please take the photo at the front desk.");
+  if (done) return;
+  // The same tap once more, on a bad line.
+  const { rowCount: justAsked } = await pool.query(
+    "SELECT 1 FROM arrivals WHERE booking_id = $1 AND checked_in_at IS NULL AND photo_refused_at > now() - interval '1 minute'",
+    [booking_id]
+  );
+  if (!justAsked) throw new BadInput("This guest is here already. Please take the photo at the front desk.");
 }

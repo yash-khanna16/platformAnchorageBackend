@@ -2,6 +2,7 @@
 // Movement Info. The trip as a whole is saved in movementservice.ts.
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../db";
+import { guestName } from "../models/guestDetailsSql";
 import { spaced, whatsAppNumber } from "./messages/phone";
 import { messageSettings } from "./messages/settings";
 import { isOurs, placeName } from "./messages/trips";
@@ -27,9 +28,14 @@ export async function choicesFor(movement_id: string) {
   const { rows } = await pool.query("SELECT pickup_location, pickup_time, driver, car_number FROM movement WHERE movement_id = $1", [movement_id]);
   const trip = rows[0];
   if (!trip) throw new BadInput(GONE);
-  const [drivers, cars] = await Promise.all([
+  const [drivers, cars, guests] = await Promise.all([
     pool.query(`SELECT d.name, d.phone FROM drivers d, movement trip WHERE trip.movement_id = $1 AND ${isFree("driver", "d.name")} ORDER BY lower(d.name)`, [movement_id]),
     pool.query(`SELECT c.name, c.number FROM cars c, movement trip WHERE trip.movement_id = $1 AND ${isFree("car_number", "c.number")} ORDER BY lower(c.name), c.number`, [movement_id]),
+    pool.query(
+      `SELECT b.booking_id, trim(coalesce(${guestName("b", "g")}, '')) AS name FROM passengers p JOIN bookings b ON b.booking_id = p.booking_id
+         LEFT JOIN guests g ON g.email = b.guest_email WHERE p.movement_id = $1 ORDER BY name`,
+      [movement_id]
+    ),
   ]);
   return {
     place: placeName(trip.pickup_location ?? ""),
@@ -38,6 +44,7 @@ export async function choicesFor(movement_id: string) {
     car: chosen(trip.car_number),
     drivers: drivers.rows.map(({ name, phone }: { name: string; phone: string | null }) => ({ name, number: numberOfDriver(phone) })),
     cars: cars.rows,
+    guests: guests.rows,
   };
 }
 

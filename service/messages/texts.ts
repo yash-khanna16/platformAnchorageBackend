@@ -41,6 +41,13 @@ const SEND = /\b(send|share|upload|attach|forward|submit)/i;
 const LONGEST = { chat: 1000, email: 4000 }; // WhatsApp takes 1,024 signs with everything filled in
 const LONGEST_BUTTON = 25;
 
+function problemWithTime({ at, n, unit, clock }: Text): string | null {
+  if (!about(at).timed) return null;
+  if (!(n >= 1 && n <= 999)) return "Please type a number from 1 to 999.";
+  if (unit === "days" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) return "Please choose at what time it goes out.";
+  return null;
+}
+
 function problemWithCondition({ what, is, value }: Condition, at: Moment): string | null {
   const { words, value: typed, answers }: { words: string; value?: string; answers: object } = CONDITIONS[what];
   if (!Object.keys(answers).includes(is)) return `Please choose again: ${words}.`;
@@ -51,16 +58,10 @@ function problemWithCondition({ what, is, value }: Condition, at: Moment): strin
   return null;
 }
 
-// What is wrong with a message, in words for the person who writes it.
-export function problemWith(message: Text, house: House): string | null {
-  const { name, at, n, unit, clock, who, subject, text, button } = message;
-  const { timed, here, email, answer } = about(at);
+function problemWithWords(message: Text, house: House): string | null {
+  const { at, text } = message;
+  const { here, email, answer } = about(at);
   const known = [...Object.keys(FILL_INS), ...Object.keys(LINES)];
-
-  if (!name) return "Please give the message a name.";
-  if (timed && !(n >= 1 && n <= 999)) return "Please type a number from 1 to 999.";
-  if (timed && unit === "days" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) return "Please choose at what time it goes out.";
-  if (email && !subject) return "Please write a subject.";
 
   const wrong = [...text.matchAll(/\{([^{}]*)\}/g)].map(([, word]) => word).find((word) => !known.includes(word));
   if (wrong !== undefined) return `We don't know {${wrong}}. Please pick it from Insert.`;
@@ -74,18 +75,31 @@ export function problemWith(message: Text, house: House): string | null {
   if (!email && !answer && /^\{|\}$/.test(text.replace(/\{only [^{}]*\}\s*/g, "").trim())) return "WhatsApp wants a word of your own at the beginning and at the end of a text.";
   const longest = email ? LONGEST.email : LONGEST.chat;
   if (write(message, madeUpGuest(at), house).text.length > longest) return `The text is too long. ${email ? "At" : "WhatsApp takes at"} most ${longest.toLocaleString("en-IN")} signs.`;
-
-  if (button) {
-    if (email || answer) return "This message has no button.";
-    if (!button.words) return "Please write what stands on the button.";
-    if (button.words.length > LONGEST_BUTTON) return `At most ${LONGEST_BUTTON} signs fit on the button.`;
-    if (button.opens === "page" && !/^https:\/\/[^\s{}]+\.[^\s{}]+$/.test(button.link)) return "Please paste the whole address of the page, beginning with https://";
-  }
-  for (const condition of who) {
-    const problem = problemWithCondition(condition, at);
-    if (problem) return problem;
-  }
   return null;
+}
+
+function problemWithButton({ at, button }: Text): string | null {
+  if (!button) return null;
+  if (about(at).email || about(at).answer) return "This message has no button.";
+  if (!button.words) return "Please write what stands on the button.";
+  if (button.words.length > LONGEST_BUTTON) return `At most ${LONGEST_BUTTON} signs fit on the button.`;
+  if (button.opens === "page" && !/^https:\/\/[^\s{}]+\.[^\s{}]+$/.test(button.link)) return "Please paste the whole address of the page, beginning with https://";
+  return null;
+}
+
+// What is wrong with a message, in words for the person who writes it, for each box of the page.
+export type Problems = Partial<Record<"name" | "when" | "who" | "subject" | "text" | "button", string>>;
+export function problemsWith(message: Text, house: House): Problems {
+  const { name, at, who, subject } = message;
+  const all = {
+    name: name ? null : "Please give the message a name.",
+    when: problemWithTime(message),
+    who: who.map((condition) => problemWithCondition(condition, at)).find(Boolean),
+    subject: about(at).email && !subject ? "Please write a subject." : null,
+    text: problemWithWords(message, house),
+    button: problemWithButton(message),
+  };
+  return Object.fromEntries(Object.entries(all).filter(([, words]) => words));
 }
 
 // ---- Saving
@@ -124,10 +138,10 @@ export function kindOf(given: unknown): string {
   throw new BadInput("This message is not known.");
 }
 
-export async function saveText(kind: string, given: any): Promise<{ ok: true } | { ok: false; problem: string }> {
+export async function saveText(kind: string, given: any): Promise<{ ok: true } | { ok: false; problems: Problems }> {
   const text = readMessage(kind, given);
-  const problem = problemWith(text, await messageSettings());
-  if (problem) return { ok: false, problem };
+  const problems = problemsWith(text, await messageSettings());
+  if (Object.keys(problems).length > 0) return { ok: false, problems };
   const data = isDeepStrictEqual(text, ORIGINALS[kind]) ? null : text;
   await pool.query(
     `INSERT INTO message_texts (kind, data, is_on) VALUES ($1, $2, $3)

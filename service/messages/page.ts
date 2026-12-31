@@ -6,7 +6,7 @@ import { approvalStates } from "./approval";
 import { CASES, Case, madeUpGuest, preview } from "./example";
 import { about, CONDITIONS, FILL_INS, LINES, MOMENTS, Moment, OPENS, ORIGINALS } from "./originals";
 import { messageSettings } from "./settings";
-import { isOwn, problemWith, readMessage, readTexts } from "./texts";
+import { isOwn, problemsWith, readMessage, readTexts } from "./texts";
 import { isConnected, trouble } from "./whatsapp";
 import { write } from "./write";
 
@@ -53,5 +53,5 @@ export async function tryText(kind: string, given: any, cases: unknown) {
   const [message, settings] = [readMessage(kind, given), await messageSettings()];
   const chosen = (Array.isArray(cases) ? cases : []).filter((one): one is Case => Object.keys(CASES).includes(one));
   const { text, button, cases: others } = preview(message, settings, chosen);
-  return { problem: problemWith(message, settings), text, button, cases: others };
+  return { problems: problemsWith(message, settings), text, button, cases: others };
 }
