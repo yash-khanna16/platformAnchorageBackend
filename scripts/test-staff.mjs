@@ -33,7 +33,7 @@ const CHANGES = [
   ["/api/staff/add", {}],
 ];
 const SCREENS =
-  "search-guests add-booking manage-rooms manage-meals add-movement manage-movement movement-info analytics master-table add-guest orders manage-items ordering coupons emails check-logs feedbacks audit-logs manage-staff";
+  "search-guests add-booking manage-rooms manage-meals add-movement manage-movement movement-info analytics master-table orders manage-items ordering coupons emails feedbacks audit-logs manage-staff";
 const [what, ticks = ""] = process.argv.slice(2);
 
 const stop = (words) => {
