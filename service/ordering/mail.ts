@@ -118,7 +118,7 @@ export async function sendCheckInEmail(to: string, name: string, room: string, t
     html: page(
       p(`Hi ${esc(name)},`) +
         p(`Welcome to Anchorage. You are checked in to room ${esc(room)}.`) +
-        p(`Your first order comes with a <b>${esc(freeName(treat))}</b>${terms ? `, ${esc(lowerFirst(terms.replace(/\.$/, "")))}` : ""}. No code needed.`) +
+        p(`Your first order comes with a <b>${esc(freeName(treat))}</b>${terms ? `, ${esc(lowerFirst(terms.replace(/\.$/, "")))}` : ""}.`) +
         tiles +
         menuButton(room, "check_in_email", tiles) +
         (services ? p("Need towels, cleaning or a car?") + quietButton(tagged("/services", { room }, "check_in_email"), "See the services") : "") +
@@ -139,7 +139,7 @@ export async function sendTeaTimeEmail(to: string, name: string, room: string, t
         p(`Hungry before dinner? Pick a snack and we bring it to your room, with a ${esc(freeName(treat))}.`) +
         tiles +
         menuButton(room, "tea_time_email", tiles) +
-        `<p style="margin:0 0 14px;font-size:14px;line-height:21px;color:#4B5563">The ${esc(dish)} is free with your first order. You pay for the snack at the front desk. Prices are before GST.</p>` +
+        `<p style="margin:0 0 14px;font-size:14px;line-height:21px;color:#4B5563">You pay for the snack at the front desk. Prices are before GST.</p>` +
         p("Team Anchorage")
     ),
   });
@@ -175,7 +175,6 @@ export async function sendThankYouEmail(to: string, booking_id: string) {
         p("How was your stay? It takes a minute.") +
         button(tagged("/feedback", { booking_id }, "thank_you_email"), "Tell us") +
         p(`The story of our founders is on YouTube: ${link(VIDEO, "watch the podcast")}.`) +
-        p("On your next stay, your last order is one tap away.") +
         p("Team Anchorage")
     ),
   });
