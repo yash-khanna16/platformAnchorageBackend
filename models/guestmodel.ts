@@ -48,6 +48,7 @@ import {
   moveOpenOrdersQuery,
 } from "./queries";
 import { fetchMovementQueryByMovementId } from "./movementqueries"
+import { deleteOnWebsite } from "../service/website/portal";
 
 type Item = {
   name: string;
@@ -471,6 +472,7 @@ export async function fetchAllRooms() {
 export async function removeBooking(bookingId: string): Promise<QueryResult<any>> {
   try {
     return await withTransaction(async (client) => {
+      await deleteOnWebsite(bookingId, client);
       await client.query(deleteMealsOfBooking, [bookingId]);
       return client.query(deleteBooking, [bookingId]);
     });

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { cart, checkCode, checkin, code, confirm, link, linkCheckin, linkFeedback, linkPhoto, menu, myStay, order, orders, photo, rate, snow, waiting } from "../controllers/orderingcontroller";
+import { cart, checkCode, checkin, code, confirm, link, linkCheckin, linkFeedback, linkPhoto, menu, myStay, order, orders, photo, rate, request, snow, waiting } from "../controllers/orderingcontroller";
 import { guestMealRoutes } from "./mealroutes";
 const router = Router();
 
@@ -7,6 +7,7 @@ router.get("/menu", menu);
 router.get("/snow", snow);
 router.post("/cart", cart);
 router.post("/order", order);
+router.post("/request", request);
 router.post("/confirm", confirm);
 router.post("/code", code);
 router.post("/code/check", checkCode);

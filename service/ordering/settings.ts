@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS: OrderingSettings = {
   snow: true,
 };
 
-const isTime = (value: unknown): value is string => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+export const isTime = (value: unknown): value is string => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
 function readHours(value: any, what: string): Hours {
   if (!isTime(value?.from) || !isTime(value?.to)) throw new BadInput(`Please fill in both times for ${what}.`);

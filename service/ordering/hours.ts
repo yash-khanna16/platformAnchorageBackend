@@ -6,7 +6,7 @@
 //   open     the full kitchen works
 //   night    only the dishes marked "day and night"
 //
-// Essentials (towels, printing, cars) ignore all of this.
+// Services (towels, printing, cars) ignore all of this, they have their own hours.
 import { Hours, OrderingSettings } from "./settings";
 
 export const MINUTE = 60 * 1000;
@@ -43,6 +43,8 @@ function during(hours: Hours, day: number, at: number): boolean {
   return at >= from && at < to;
 }
 
+export const isDuring = (hours: Hours, at: number) => daysAround(at).some((day) => during(hours, day, at));
+
 function buffetAt(settings: OrderingSettings, at: number): string | null {
   for (const day of daysAround(at)) {
     const buffet = settings.buffets.find((b) => served(b.days, day) && during(b, day, at));
@@ -55,7 +57,7 @@ function phaseAt(settings: OrderingSettings, at: number): Phase {
   if (!settings.open) return { name: "stopped" };
   const buffet = settings.during_buffets ? null : buffetAt(settings, at);
   if (buffet) return { name: "buffet", buffet };
-  return { name: daysAround(at).some((day) => during(settings.kitchen, day, at)) ? "open" : "night" };
+  return { name: isDuring(settings.kitchen, at) ? "open" : "night" };
 }
 
 const same = (a: Phase, b: Phase) => a.name === b.name && a.buffet === b.buffet;

@@ -2,12 +2,12 @@
 import { v4 as uuidv4 } from "uuid";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
-import { billOf, finalPrice, gstOn } from "../../constants";
+import { billOf, finalPrice, gstOn, isRequest } from "../../constants";
 import { insertCouponUsageFreeItemsQuery, putCouponUsageQuery } from "../../models/cosqueries";
 import { fetchMovementByBookingIdModel } from "../../models/movementmodel";
 import { tellStaffOrdersChanged } from "../../socket";
 import { BadInput } from "./errors";
-import { clock, readClock } from "./hours";
+import { clock, MINUTE, readClock } from "./hours";
 import { currentStay, firstName, guestFromToken, readStay, Stay } from "./guest";
 import { noteRating } from "./lowratings";
 import { sendOrderEmail } from "./mail";
@@ -106,13 +106,19 @@ export async function readCart(token: unknown, room: string, kind: Kind, wanted:
 // ---- Placing
 
 export type NewOrder = { room: string; kind: Kind; items: Wanted[]; key: string; note: string; expect: number };
+type Checked = { lines: Line[]; applied: Applied | null; note: string; wanted: number | null }; // wanted: for when, in ms
+type Refused = { ok: false; reason: string; [more: string]: unknown };
 
-async function saveOrder(db: Db, stay: Stay, order: NewOrder, order_key: string, lines: Line[], applied: Applied | null): Promise<string> {
+async function saveOrder(db: Db, stay: Stay, { lines, applied, note, wanted }: Checked, order_key: string): Promise<string> {
+  const now = Date.now();
   const gst = lines.reduce((sum, { dish, qty }) => sum + gstOn(dish.price) * qty, 0) - (applied ? applied.saving - applied.discount : 0);
+  // The wait until then also goes into the delay, so that every page counts to the same time.
+  const minutes = Math.max(...lines.map(({ dish }) => dish.time_to_prepare));
+  const delay = wanted === null ? 0 : Math.max(0, Math.ceil((wanted - now) / MINUTE) - minutes);
   const { rows } = await db.query(
-    `INSERT INTO orders (booking_id, room, remarks, created_at, status, discount, delay, platform_fee, gst, platform_fee_gst, order_key)
-     VALUES ($1, $2, $3, $4, 'Placed', $5, 0, 0, $6, 0, $7) RETURNING order_id`,
-    [stay.booking_id, stay.room, order.note, Date.now().toString(), applied?.discount ?? 0, gst, order_key]
+    `INSERT INTO orders (booking_id, room, remarks, created_at, status, discount, delay, platform_fee, gst, platform_fee_gst, order_key, wanted_at)
+     VALUES ($1, $2, $3, $4, 'Placed', $5, $6, 0, $7, 0, $8, $9) RETURNING order_id`,
+    [stay.booking_id, stay.room, note, now.toString(), applied?.discount ?? 0, delay, gst, order_key, wanted === null ? null : new Date(wanted)]
   );
   const order_id = rows[0].order_id;
 
@@ -133,27 +139,23 @@ async function saveOrder(db: Db, stay: Stay, order: NewOrder, order_key: string,
   return String(order_id);
 }
 
-export async function placeOrder(token: unknown, order: NewOrder) {
+// Saves an order of this guest and rings at the front desk. `check` says what is in it, or why it can't be.
+export async function place(token: unknown, room: string, key: string, check: (stay: Stay, db: Db) => Promise<Checked | Refused>) {
   const booking_id = guestFromToken(token);
   if (!booking_id) return { ok: false, reason: "confirm" };
-  const order_key = `${booking_id}:${order.key}`;
+  const order_key = `${booking_id}:${key}`;
 
   const result = await withTransaction(async (db) => {
-    const stay = await readStay(booking_id, order.room, db, true);
+    const stay = await readStay(booking_id, room, db, true);
     if (!stay) return { ok: false as const, reason: "confirm" };
 
     // Sent twice, for example after a lost connection: the first one stands.
     const first = await db.query("SELECT order_id FROM orders WHERE order_key = $1", [order_key]);
     if (first.rows[0]) return { ok: true as const, order: String(first.rows[0].order_id), again: true };
 
-    const { cart: priced, lines, applied } = await price(stay, order.kind, order.items, db, true);
-    const cart = { confirmed: true, ...priced }; // or the app would ask who they are once more
-    // Never charge anything but what the button said.
-    if (cart.phase === "buffet" || cart.phase === "stopped") return { ok: false as const, reason: "closed", cart };
-    if (!cart.canOrder || cart.out.length > 0 || cart.total !== order.expect) return { ok: false as const, reason: "changed", cart };
-
-    const id = await saveOrder(db, stay, order, order_key, lines, applied);
-    return { ok: true as const, order: id, again: false };
+    const checked = await check(stay, db);
+    if ("ok" in checked) return checked;
+    return { ok: true as const, order: await saveOrder(db, stay, checked, order_key), again: false };
   });
 
   if (result.ok && !result.again) {
@@ -163,15 +165,27 @@ export async function placeOrder(token: unknown, order: NewOrder) {
   return result.ok ? { ok: true, order: result.order } : result;
 }
 
+export function placeOrder(token: unknown, order: NewOrder) {
+  return place(token, order.room, order.key, async (stay, db) => {
+    const { cart: priced, lines, applied } = await price(stay, order.kind, order.items, db, true);
+    const cart = { confirmed: true, ...priced }; // or the app would ask who they are once more
+    // Never charge anything but what the button said.
+    if (cart.phase === "buffet" || cart.phase === "stopped") return { ok: false, reason: "closed", cart };
+    if (!cart.canOrder || cart.out.length > 0 || cart.total !== order.expect) return { ok: false, reason: "changed", cart };
+    return { lines, applied, note: order.note, wanted: null };
+  });
+}
+
 // ---- After the order
 
-const ms = (value: Date | null) => (value ? new Date(value).getTime() : null);
+export const ms = (value: Date | null) => (value ? new Date(value).getTime() : null);
 
 export async function readOrders(stay: Stay) {
   const { rows } = await pool.query(
-    `SELECT o.*, d.item_id, d.name, d.qty, d.price, d.type, d.category, d.time_to_prepare,
+    `SELECT o.*, d.item_id, d.name, d.qty, d.price, d.type, d.category, d.time_to_prepare, i.service,
        (SELECT max(u.coupon_type_description) FROM coupon_usage u WHERE u.order_id::text = o.order_id::text) AS offer
      FROM orders o JOIN order_details d ON d.order_id::text = o.order_id::text
+     LEFT JOIN items i ON i.item_id = d.item_id
      WHERE o.booking_id = $1`,
     [stay.booking_id]
   );
@@ -182,16 +196,31 @@ export async function readOrders(stay: Stay) {
     .map(([id, items]) => {
       const order = items[0];
       const placed = Number(order.created_at);
-      const kind: Kind = items.every((item) => item.category?.trim().toLowerCase() === "essentials") ? "essentials" : "food";
+      const kind: Kind = isRequest(items) ? "essentials" : "food";
       const minutes = Math.max(0, ...items.map((item) => Number(item.time_to_prepare) || 0));
+      const accepted = ms(order.accepted_at);
+      // What is wanted as soon as possible: when it will be done, once somebody has said yes. Not for a car that
+      // came in without its time, that one was arranged in another way.
+      const soon = kind === "essentials" && !order.wanted_at && minutes > 0 && !items.some((item) => item.service?.time && !item.service.now);
       const { beforeGst, withGst, gst, saving, fee, total } = billOf(items, order);
       return {
         id,
         kind,
         status: order.status,
-        steps: { placed, accepted: ms(order.accepted_at), delivered: ms(order.delivered_at) },
-        ready: kind === "food" ? placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000 : null,
-        items: items.map((item) => ({ id: item.item_id, name: item.name, qty: item.qty, price: finalPrice(item.price), menuPrice: Number(item.price), veg: item.type === "veg" })),
+        steps: { placed, accepted, delivered: ms(order.delivered_at) },
+        ready: kind === "food" ? placed + (minutes + (Number(order.delay) || 0)) * MINUTE : null,
+        wanted: ms(order.wanted_at),
+        by: soon && accepted ? accepted + (minutes + (Number(order.delay) || 0)) * MINUTE : null,
+        items: items.map((item) => ({
+          id: item.item_id,
+          name: item.name,
+          qty: item.qty,
+          price: finalPrice(item.price),
+          menuPrice: Number(item.price),
+          veg: item.type === "veg",
+          icon: item.service?.icon ?? null,
+          many: item.service?.many ?? false,
+        })),
         note: order.remarks ?? "",
         beforeGst,
         gst,

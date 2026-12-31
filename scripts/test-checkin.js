@@ -98,7 +98,7 @@ async function order() {
 async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
-  for (const table of ["meals", "meal_marks", "meal_requests"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
+  for (const table of ["meals", "meal_marks", "meal_requests", "refused_requests"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
   await db.query("UPDATE meal_told SET plates = plates - $1::text[] WHERE plates ?| $1", [IDS]);
   const { rows } = await db.query("DELETE FROM orders WHERE booking_id = ANY($1) RETURNING order_id::text AS id", [IDS]);
   const orders = rows.map(({ id }) => id);

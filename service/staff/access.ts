@@ -130,6 +130,17 @@ export const tripRules: Record<string, Rule> = {
   "/fetchEachPassenger": quiet("bookings"),
 };
 
+export const websiteRules: Record<string, Rule> = {
+  "/fetchWebsiteBookings": quiet("bookings"),
+  "/fetchWebsiteSettings": quiet("bookings"),
+  "/saveWebsiteSettings": logged("bookings"),
+  "/switchWebsite": logged("bookings"),
+  "/fetchCompanies": quiet("bookings"),
+  "/saveCompany": logged("bookings"),
+  "/removeCompany": logged("bookings"),
+  "/cancelWebsiteBooking": deleting("bookings"),
+};
+
 export const reportRules: Record<string, Rule> = { "*": watched("reports") }; // the charts, all of them only show
 
 // Manage Staff.
