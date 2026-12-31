@@ -2,9 +2,12 @@ import { Router } from "express";
 import {
   arrived,
   askForPhoto,
+  checkNumber,
   fetchArrivals,
+  fetchGuest,
   fetchMessage,
   fetchTexts,
+  fetchWaiting,
   noteByHand,
   quiet,
   remove,
@@ -19,8 +22,13 @@ import {
 // The messages to guests, under /api/admin/messages. Who may open what: messageRules.
 const router = Router();
 
-// The page Arrivals
+// Every page of the staff app
+router.get("/fetchWaiting", fetchWaiting);
+router.get("/checkNumber", checkNumber);
+
+// The page Arrivals, and one guest
 router.get("/fetchArrivals", fetchArrivals);
+router.get("/fetchGuest", fetchGuest);
 router.get("/fetchMessage", fetchMessage);
 router.post("/send", send);
 router.post("/noteByHand", noteByHand);

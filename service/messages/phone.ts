@@ -45,3 +45,13 @@ export async function companyNumbers(): Promise<Set<string>> {
   }
   return new Set([...people].filter(([, names]) => names.size >= PEOPLE).map(([number]) => number));
 }
+
+// Why no message goes to a number that somebody just typed. Null: one can, or the field is empty.
+export async function problemWithNumber(typed: string): Promise<"company" | "short" | "long" | "unclear" | null> {
+  const number = whatsAppNumber(typed);
+  if (number) return (await companyNumbers()).has(number) ? "company" : null;
+  const digits = typed.replace(/\D/g, "").replace(/^0+/, "");
+  if (!digits) return null;
+  const own = digits.startsWith("91") && digits.length !== 10 ? digits.slice(2) : digits;
+  return own.length < 10 ? "short" : own.length > 10 ? "long" : "unclear";
+}

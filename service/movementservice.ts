@@ -1,6 +1,7 @@
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
 import { addCarModel, addDriverModel, addMovementModel, checkConflict, deleteCarModel,deleteMovementByBookingIdModel, deleteDriverModel, deleteMovementModel, deletePassengerFromMovementModel, editMovementModel, fetchAllCarsModel, fetchAllDriversModel, fetchAvailableCarsModel, fetchAvailableDriversModel, fetchCarTripsModel, fetchClashesModel, fetchDriverTripsModel, fetchMovementByBookingIdModel, fetchMovementModel } from "../models/movementmodel";
 import { convertUTCToIST } from "./guestservice";
+import { numberOfDriver } from "./tripchoices";
 
 export async function fetchMovementService() {
   return new Promise((resolve, reject) => {
@@ -105,7 +106,7 @@ export async function fetchAvailableDriversService(pickup_time: string, return_t
     return_time = new Date(return_time).toISOString();
 
     fetchAvailableDriversModel(pickup_time, return_time) .then((results) => {
-      resolve(results.rows)
+      resolve(results.rows.map((driver: any) => ({ ...driver, number: numberOfDriver(driver.phone) })))
     }).catch((error)=>{
       console.log("error editing movement details: ", error)
       reject("Error editing movement details")
@@ -193,7 +194,7 @@ export async function fetchAllDriversService() {
   return new Promise((resolve, reject) => {
 
     fetchAllDriversModel() .then((results) => {
-      resolve(results)
+      resolve(results.map((driver: any) => ({ ...driver, number: numberOfDriver(driver.phone) })))
     }).catch((error)=>{
       console.log("error deleting movement", error)
       reject("Error deleting movement!")

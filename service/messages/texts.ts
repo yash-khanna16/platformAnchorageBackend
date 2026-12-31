@@ -109,7 +109,7 @@ export function readMessage(kind: string, given: any): Text {
     n: Number.isInteger(given.n) ? given.n : 1,
     unit,
     clock: typed(given.clock, 5) || "18:00",
-    by_itself: given.by_itself === true,
+    by_itself: given.by_itself === true && !about(at).by_hand,
     who: who.map((one: any): Condition => ({ what: one.what as What, is: typed(one.is, 20), value: typed(one.value, 200).replace(/\s+/g, " ") })),
     subject: about(at).email ? typed(given.subject, 150).replace(/\s+/g, " ") : "",
     text: typed(given.text, 5000),

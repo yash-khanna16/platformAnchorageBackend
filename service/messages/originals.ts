@@ -13,6 +13,7 @@ type About = {
   email?: true; // goes out as an email
   answer?: true; // stands in a chat that the guest began
   alone?: true; // only for the message that comes with the software
+  by_hand?: true; // never by itself: maybe the front desk only enters the trip anew
   stays?: true; // and that message can't move to another moment
 };
 
@@ -22,6 +23,7 @@ export const MOMENTS = {
   before_pickup: { words: "before the pick-up", group: "before", timed: true, car: true },
   after_pickup: { words: "after the pick-up", group: "before", timed: true, car: true },
   car_changed: { words: "When driver, car or time change", group: "before", car: true, stays: true },
+  car_removed: { words: "When the pick-up is cancelled", group: "before", car: true, stays: true, by_hand: true },
   before_arrival: { words: "before the arrival", group: "before", timed: true },
   new_photo: { words: "When you ask for a new ID photo", group: "before", alone: true, stays: true },
   arrived: { words: "When you tap Arrived", group: "here", here: true },
@@ -159,6 +161,12 @@ export const ORIGINALS: Record<string, Text> = {
     by_itself: false,
     text: `${HELLO}There is a change to your pick-up. These are the new details.\n\n${CAR}${REGARDS}`,
     button: { opens: "checkin", words: "Check in", link: "" },
+  }),
+  cancelled: message({
+    name: "Pick-up cancelled",
+    at: "car_removed",
+    by_itself: false,
+    text: `${HELLO}Your pick-up from {pick-up}, is cancelled.\n\nFor any assistance, please contact us on {number} (24/7).${REGARDS}`,
   }),
   // It says nothing about a car: maybe the front desk only hasn't entered it yet, and the driver's details follow.
   checkin: message({

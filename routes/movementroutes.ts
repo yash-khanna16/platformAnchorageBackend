@@ -15,6 +15,10 @@ import {
   fetchMovementByBookingId,
   fetchMovevment,
   fetchEachPassenger,
+  fetchChoices,
+  chooseDriver,
+  saveDriverPhone,
+  fetchPlaces,
 } from "../controllers/movementcontroller";
 import { askOwnPassword } from "../service/staff/login";
 const router = Router();
@@ -28,6 +32,10 @@ router.post("/addCar", addCar);
 router.get("/deleteCar", deleteCar);
 router.post("/addDriver", addDriver);
 router.get("/deleteDriver", deleteDriver);
+router.post("/saveDriverPhone", saveDriverPhone);
+router.get("/fetchChoices", fetchChoices);
+router.post("/chooseDriver", chooseDriver);
+router.get("/fetchPlaces", fetchPlaces);
 router.get("/deletePassengerFromMovement", askOwnPassword("/api/movement/deletePassengerFromMovement", "passengerid"), deletePassengerFromMovement);
 router.get("/fetchAllCars", fetchAllCars);
 router.get("/fetchAllDrivers", fetchAllDrivers);

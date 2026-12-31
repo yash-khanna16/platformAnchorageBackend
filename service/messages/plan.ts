@@ -5,30 +5,29 @@
 // mean.
 import pool from "../../db";
 import { BadInput } from "../ordering/errors";
-import { DAY, MINUTE, startOfDay } from "../ordering/hours";
+import { clock as spoken, DAY, MINUTE, minutesOf, startOfDay } from "../ordering/hours";
 import { isRealEmail } from "../ordering/mail";
 import { Arrival, arrivalOf, arrivesAt, readGuests, Sent, whoLeft } from "./arrivals";
-import { isOff, isQuiet, readChats } from "./chats";
 import { about, Moment } from "./originals";
 import { companyNumbers, spaced, whatsAppNumber } from "./phone";
 import { MessageSettings, messageSettings } from "./settings";
 import { isOwn, Message, readTexts } from "./texts";
 import { Said, saidAbout, Trip } from "./trips";
-import { isConnected, trouble } from "./whatsapp";
+import { isConnected } from "./whatsapp";
 import { fits } from "./who";
 import { carIn, write } from "./write";
 
 const HOUR = 60 * MINUTE;
-const HALF_A_DAY = 12 * HOUR;
+export const HALF_A_DAY = 12 * HOUR;
 const PAUSE = 30 * MINUTE;
 
 // ---- What became of a message
 
 const TOLD = ["sending", "sent", "delivered", "read", "by_hand", "by_email"];
-const whenSent = ({ at }: Sent) => new Date(at).getTime();
+export const whenSent = ({ at }: Sent) => new Date(at).getTime();
 
 // Still "sending" after two minutes: the server stopped at that moment, and nobody knows whether it went out.
-const stateOf = (sent: Sent) => (sent.state === "sending" && Date.now() - whenSent(sent) > 2 * MINUTE ? "failed" : sent.state);
+export const stateOf = (sent: Sent) => (sent.state === "sending" && Date.now() - whenSent(sent) > 2 * MINUTE ? "failed" : sent.state);
 const wasTold = (sent: Sent | undefined) => sent !== undefined && TOLD.includes(stateOf(sent));
 
 const saysOther = ({ car }: Sent, trip: Trip) => {
@@ -36,12 +35,28 @@ const saysOther = ({ car }: Sent, trip: Trip) => {
   return Object.entries(car ?? {}).some(([part, said]) => said !== now[part as keyof Said]);
 };
 
-// What the guest knows about the car. A change that the front desk skipped counts as well: it is not to be told.
-function lastAboutTheCar({ sent }: Arrival): Sent | null {
+// A cancelled pick-up is noted as a car that nothing is known about any more.
+const NO_CAR: Partial<Said> = {};
+const isGone = ({ car }: Sent) => car !== null && Object.keys(car).length === 0;
+const isNews = (last: Sent, trip: Trip | null) => (trip ? isGone(last) || saysOther(last, trip) : !isGone(last));
+
+// What the guest knows about the car. A change that the front desk skipped counts as well: it is not to
+// be told. But often a trip is deleted only to enter it anew, and then the skipped end of it doesn't count.
+function lastAboutTheCar({ sent, trip }: Arrival): Sent | null {
   const all = Object.values(sent).filter(({ car }) => car);
   if (!all.some(wasTold)) return null;
-  return all.filter((one) => wasTold(one) || one.state === "skipped").reduce((a, b) => (whenSent(a) > whenSent(b) ? a : b));
+  return all.filter((one) => wasTold(one) || (one.state === "skipped" && !(trip && isGone(one)))).reduce((a, b) => (whenSent(a) > whenSent(b) ? a : b));
 }
+
+// The pick-up that a guest still counts on, although it is not planned any more.
+function toldTrip(last: Sent | null): Trip | null {
+  const { at, place, driver, car } = last?.car ?? {};
+  if (!at || !place) return null;
+  const [name, phone] = (driver ?? "").split(", ");
+  return { id: null, at: new Date(at), place, driver: name || null, driver_phone: phone ?? null, car: car || null, number: null };
+}
+export const asTold = ({ at }: Pick<Message, "at">, guest: Arrival): Arrival =>
+  at === "car_removed" && !guest.trip ? { ...guest, trip: toldTrip(lastAboutTheCar(guest)) } : guest;
 
 // Some messages can come round again: for another email ID, another check-out time, another photo.
 export function occasionOf(at: Moment, guest: Arrival): string | null {
@@ -53,7 +68,10 @@ export function occasionOf(at: Moment, guest: Arrival): string | null {
 function became({ kind, at }: Message, guest: Arrival): Sent | null {
   const sent = guest.sent[kind];
   if (!sent || sent.details !== occasionOf(at, guest)) return null;
-  return at === "car_changed" && guest.trip && saysOther(sent, guest.trip) ? null : sent;
+  if (at !== "car_changed" && at !== "car_removed") return sent;
+  // The car can change once more, or be cancelled once more, and that is news again.
+  const isOld = isNews(sent, guest.trip) || Object.values(guest.sent).some((one) => one.car && wasTold(one) && whenSent(one) > whenSent(sent));
+  return isOld ? null : sent;
 }
 
 // ---- When it is due
@@ -62,8 +80,7 @@ function became({ kind, at }: Message, guest: Arrival): Sent | null {
 function shifted({ at, n, unit, clock }: Message, moment: number): number {
   const way = at.startsWith("before") ? -1 : 1;
   if (unit !== "days") return moment + way * n * (unit === "hours" ? HOUR : MINUTE);
-  const [hour, minute] = clock.split(":").map(Number);
-  return startOfDay(moment) + way * n * DAY + hour * HOUR + minute * MINUTE;
+  return startOfDay(moment) + way * n * DAY + minutesOf(clock) * MINUTE;
 }
 
 // After `until` it would only confuse.
@@ -82,12 +99,15 @@ function timeOf(message: Message, guest: Arrival, all: Message[], ride: number):
   if (at === "email_known") return booked_at && isRealEmail(guest.email) ? { from: booked_at.getTime(), until: arrives } : null;
   if (at === "new_photo") return photo_refused_at && !guest.front ? { from: photo_refused_at.getTime(), until: arrives + HALF_A_DAY } : null;
   if (at === "before_arrival") return { from: shifted(message, arrives), until: arrives + HOUR };
+  if (at === "car_changed" || at === "car_removed") {
+    const last = lastAboutTheCar(guest);
+    const pickUp = asTold(message, guest).trip?.at.getTime();
+    return last && pickUp && Boolean(trip) === (at === "car_changed") && isNews(last, trip) ? { from: whenSent(last), until: pickUp + HOUR } : null;
+  }
   if (about(at).car) {
     if (!trip) return null;
     const pickUp = trip.at.getTime();
-    if (at !== "car_changed") return { from: shifted(message, pickUp), until: Math.max(shifted(message, pickUp), pickUp) + HOUR };
-    const last = lastAboutTheCar(guest);
-    return last && saysOther(last, trip) ? { from: whenSent(last), until: pickUp + HOUR } : null;
+    return { from: shifted(message, pickUp), until: Math.max(shifted(message, pickUp), pickUp) + HOUR };
   }
   if (at === "before_checkout") {
     const from = shifted(message, checkout);
@@ -100,10 +120,16 @@ function timeOf(message: Message, guest: Arrival, all: Message[], ride: number):
   return null; // an answer, see inbox.ts
 }
 
+// "1 hour before the pick-up"
+export function whenOf({ at, n, unit, clock }: Message): string {
+  const { words, timed } = about(at);
+  if (!timed) return words;
+  return `${n} ${n === 1 ? unit.slice(0, -1) : unit} ${words}${unit === "days" ? ` at ${spoken(startOfDay(0) + minutesOf(clock) * MINUTE)}` : ""}`;
+}
 // These don't come on the heels of another message.
 const PAUSED: Moment[] = ["before_arrival", "after_arrival", "before_checkout", "after_checkout"];
 
-const needsDriver = ({ at, text }: Pick<Message, "at" | "text">) => Boolean(about(at).car) && text.includes("{driver}");
+const needsDriver = ({ at, text }: Pick<Message, "at" | "text">) => Boolean(about(at).car) && at !== "car_removed" && text.includes("{driver}");
 
 export type Planned = {
   kind: string;
@@ -115,23 +141,39 @@ export type Planned = {
   by_itself: boolean;
 };
 
-// Everything a guest still gets. First what can go out now, then what waits for the driver, then the rest.
-export function planFor(guest: Arrival, all: Message[], { ride }: Pick<MessageSettings, "ride">, now = Date.now()): Planned[] {
+// Everything a guest still gets. First what is to be done now, then what waits for the driver, then the rest.
+export function planFor(guest: Arrival, all: Message[], { ride, remind }: Pick<MessageSettings, "ride" | "remind">, now = Date.now()): Planned[] {
   const told = Object.entries(guest.sent).filter(([kind, sent]) => wasTold(sent) && !all.some((one) => one.kind === kind && about(one.at).email));
   const lastWord = Math.max(guest.booked_at?.getTime() ?? 0, ...told.map(([, sent]) => whenSent(sent))) + PAUSE;
   const planned = all.flatMap((message) => {
     const { kind, name, at } = message;
-    const time = message.on && fits(message.who, guest, ride) ? timeOf(message, guest, all, ride) : null;
+    const time = message.on && fits(message.who, asTold(message, guest), ride) ? timeOf(message, guest, all, ride) : null;
     const before = became(message, guest);
     const failed = before !== null && ["failed", "no_whatsapp"].includes(stateOf(before));
     if (!time || (before && !failed)) return [];
     const from = PAUSED.includes(at) ? Math.max(time.from, lastWord) : time.from;
     if (Math.max(from, now) >= time.until) return [];
     const waits = needsDriver(message) && !guest.trip?.driver;
-    return [{ kind, name, from, until: time.until, waits, failed, by_itself: message.by_itself && !failed, rank: from <= now && !waits ? (about(at).car ? 0 : 1) : waits ? 2 : 3 }];
+    const rank = waits ? (isPressing(guest, remind, now) ? 1 : 3) : from > now ? 4 : about(at).car ? 0 : 2;
+    return [{ kind, name, from, until: time.until, waits, failed, by_itself: message.by_itself && !failed, rank }];
   });
   // Of two that can go out now the newer one matters more.
-  return planned.sort((a, b) => a.rank - b.rank || (a.rank < 2 ? b.from - a.from : a.from - b.from)).map(({ rank, ...one }) => one);
+  return planned.sort((a, b) => a.rank - b.rank || (a.rank < 3 ? b.from - a.from : a.from - b.from)).map(({ rank, ...one }) => one);
+}
+
+// The pick-up is soon and still has no driver.
+export function isPressing({ trip, arrived_at }: Arrival, remind: number, now: number): boolean {
+  const pickUp = trip?.at.getTime() ?? 0;
+  return Boolean(trip && !trip.driver && !arrived_at) && pickUp - remind * MINUTE <= now && now < pickUp + HOUR;
+}
+
+// Whether the front desk has to tap. What is long overdue looks odd when it comes by itself.
+export const isOverdue = (at: Moment, from: number, now: number) => !about(at).car && now - from >= HOUR;
+export function needsTap({ kind, from, waits, failed, by_itself }: Planned, all: Message[], settings: MessageSettings, now: number): boolean {
+  if (from > now || waits) return false;
+  const { at } = all.find((one) => one.kind === kind)!;
+  const goesByItself = by_itself && (about(at).email || (isConnected && settings.by_itself));
+  return failed || !goesByItself || isOverdue(at, from, now);
 }
 
 // Who left and gets something between these two moments. That can be weeks after the check-out, so only
@@ -152,60 +194,6 @@ export function numberOf(guest: Arrival, companies: Set<string>): To {
   return companies.has(number) ? { problem: "company" } : { number };
 }
 
-// ---- The page Arrivals
-
-export async function readArrivalsPage(at: number, now = Date.now()) {
-  const [guests, all, companies, settings] = await Promise.all([readGuests(now), readTexts(), companyNumbers(), messageSettings()]);
-  const day = startOfDay(at);
-  const late = startOfDay(now) === day ? now - HALF_A_DAY : day; // who should have come and is still on the way
-  const isOnDay = (time: number) => time >= day && time < day + DAY;
-  const comes = (guest: Arrival) => [guest.arrives.getTime(), arrivesAt(guest, settings.ride)];
-  const arriving = guests.filter((guest) => comes(guest).some((time) => isOnDay(time) || (!guest.arrived_at && time >= late && time < day)));
-
-  const left = await whoLeftAndGets(all, day, day + DAY, now);
-  const chats = await readChats([...guests, ...left].flatMap((guest) => whatsAppNumber(guest.phone) ?? []));
-  const names = new Map(all.map(({ kind, name }) => [kind, name]));
-
-  const shown = (guest: Arrival) => {
-    const { booking_id, name, company, room, checkout, front, back, arrived_at, trip } = guest;
-    const chat = chats.get(whatsAppNumber(guest.phone) ?? "");
-    const newest = Object.entries(guest.sent)
-      .filter(([kind]) => names.has(kind))
-      .sort(([, a], [, b]) => whenSent(b) - whenSent(a))[0];
-    return {
-      booking_id,
-      name,
-      company,
-      room,
-      arrives: arrivesAt(guest, settings.ride),
-      checkout,
-      front,
-      back,
-      arrived_at,
-      trip: trip && { at: trip.at, driver: trip.driver, ...pickOf(trip) },
-      has_email: isRealEmail(guest.email),
-      to: numberOf(guest, companies),
-      next: planFor(guest, all, settings, now)[0] ?? null,
-      last: newest ? { kind: newest[0], name: names.get(newest[0]), state: stateOf(newest[1]), at: newest[1].at } : null,
-      quiet_until: isQuiet(chat, now) ? chat?.quiet_until : null,
-      off: isOff(chat, now),
-      stopped: Boolean(chat?.stopped),
-    };
-  };
-  const wanted = ({ next, last }: ReturnType<typeof shown>) => (next && next.from < day + DAY) || (last && isOnDay(new Date(last.at).getTime()));
-  return {
-    connected: isConnected,
-    trouble,
-    by_itself: settings.by_itself,
-    guests: arriving.map(shown).sort((a, b) => a.arrives - b.arrives),
-    here: [...left, ...guests.filter((guest) => guest.arrived_at && !arriving.includes(guest))].map(shown).filter(wanted).sort((a, b) => a.checkout.getTime() - b.checkout.getTime()),
-  };
-}
-const pickOf = (trip: Trip) => {
-  const { place, car } = saidAbout(trip);
-  return { place, car: trip.number ?? car };
-};
-
 // ---- One message to one guest
 
 export async function findGuest(booking_id: string): Promise<Arrival> {
@@ -221,33 +209,56 @@ export async function findMessage(kind: string, all?: Message[]): Promise<Messag
 }
 
 // By a tap it can go out before its time or a second time, but never without what belongs in it.
-export function refuseIfSenseless({ at, text }: Message, guest: Arrival) {
+export function whyNotNow(message: Message, guest: Arrival): string | null {
+  const { at, text } = message;
   const { here, car, answer } = about(at);
   const isOver = guest.checkout.getTime() <= Date.now();
-  if (answer) throw new BadInput("This one is an answer to a guest.");
-  if (isOver ? at !== "after_checkout" : at === "after_checkout") throw new BadInput(isOver ? "This stay is over." : "This message is for the time after the stay.");
-  if (here && !guest.arrived_at) throw new BadInput("The guest gets this message after the arrival.");
-  if (car && !guest.trip) throw new BadInput("Please enter the pick-up first.");
-  if (needsDriver({ at, text }) && !guest.trip?.driver) throw new BadInput("Please choose the driver first.");
+  if (answer) return "This one is an answer to a guest.";
+  if (isOver ? at !== "after_checkout" : at === "after_checkout") return isOver ? "This stay is over." : "This message is for the time after the stay.";
+  if (here && !guest.arrived_at) return "The guest gets this message after the arrival.";
+  if (at === "car_removed" && guest.trip) return "This pick-up is still planned.";
+  if (car && !asTold(message, guest).trip) return at === "car_removed" ? "This guest doesn't know of a pick-up." : "Please enter the pick-up first.";
+  if (needsDriver({ at, text }) && !guest.trip?.driver) return "Please choose the driver first.";
+  return null;
+}
+export function refuseIfSenseless(message: Message, guest: Arrival) {
+  const why = whyNotNow(message, guest);
+  if (why) throw new BadInput(why);
 }
 
-// The ready text, to look at before it goes out. Without a kind the one that is next.
-export async function prepareMessage(booking_id: string, wanted: string | null) {
+// What a message that is not planned waits for. Null: this guest doesn't get it.
+export function waitsFor(message: Message, guest: Arrival, { ride }: MessageSettings): { needs: "car" | "email" | "arrival" | null; from: number | null } | null {
+  const { at, on, who } = message;
+  const { here, car } = about(at);
+  const later = here ? { ...guest, front: guest.front ?? "later" } : guest; // checked in by then
+  const isOver = guest.checkout.getTime() <= Date.now();
+  if (!on || isOver || !fits(who, later, ride) || ["car_changed", "car_removed", "new_photo"].includes(at) || (guest.arrived_at && !here)) return null;
+  if (here && !guest.arrived_at) return { needs: "arrival", from: at.endsWith("checkout") ? shifted(message, guest.checkout.getTime()) : null };
+  if (car && !guest.trip) return { needs: "car", from: null };
+  if (at === "email_known" && !isRealEmail(guest.email)) return { needs: "email", from: null };
+  return at === "after_checkout" ? null : { needs: null, from: null };
+}
+
+// The ready text, to look at before it goes out. Without a kind the one that is next, after a trip the
+// next one about the car.
+export async function prepareMessage(booking_id: string, wanted: string | null, onlyCar = false) {
   const [guest, all, companies, settings] = await Promise.all([findGuest(booking_id), readTexts(), companyNumbers(), messageSettings()]);
   const planned = planFor(guest, all, settings);
-  const kind = wanted ?? planned.find(({ kind }) => !about(all.find((one) => one.kind === kind)!.at).email)?.kind;
+  const isNext = ({ kind }: Planned) => {
+    const { email, car } = about(all.find((one) => one.kind === kind)!.at);
+    return !email && (car || !onlyCar);
+  };
+  const kind = wanted ?? planned.find(isNext)?.kind;
   if (!kind) return { kind: null };
   const message = await findMessage(kind, all);
   const plan = planned.find((one) => one.kind === kind) ?? null;
-  if (plan?.waits && !wanted) return { kind, name: message.name, guest: guest.name, plan };
+  const head = { kind, name: message.name, at: message.at, when: whenOf(message), guest: guest.name, plan };
+  if (plan?.waits && !wanted) return { ...head, remind_at: guest.trip!.at.getTime() - settings.remind * MINUTE };
   refuseIfSenseless(message, guest);
-  const { text, button, by_hand } = write(message, guest, settings);
+  const { text, button, by_hand } = write(message, asTold(message, guest), settings);
   const to = numberOf(guest, companies);
   return {
-    kind,
-    name: message.name,
-    guest: guest.name,
-    plan,
+    ...head,
     text,
     button,
     by_hand,
@@ -265,7 +276,7 @@ async function whoElseReadsIt(guest: Arrival, message: Message, all: Message[], 
   const number = whatsAppNumber(guest.phone);
   const planned = (other: Arrival) => planFor(other, all, settings, now).find(({ kind }) => kind === message.kind);
   const reads = (other: Arrival) => {
-    const { pattern, values, button } = write(message, other, settings, now);
+    const { pattern, values, button } = write(message, asTold(message, other), settings, now);
     return JSON.stringify([pattern, { ...values, name: "" }, button?.words]);
   };
   const from = planned(guest)?.from ?? now;
@@ -285,7 +296,7 @@ export async function noteMessage(guest: Arrival, message: Message, state: "send
       `INSERT INTO messages (booking_id, kind, state, details, car) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (booking_id, kind) DO UPDATE SET state = excluded.state, details = excluded.details, car = excluded.car, at = now(), wa_id = NULL
          WHERE messages.at = $6::timestamptz OR (messages.state = 'sending' AND messages.at < now() - interval '2 minutes')`,
-      [one.booking_id, message.kind, state, occasionOf(message.at, one), JSON.stringify(carIn(message.text, one)), before]
+      [one.booking_id, message.kind, state, occasionOf(message.at, one), JSON.stringify(message.at === "car_removed" ? NO_CAR : carIn(message.text, one)), before]
     );
     return rowCount ? [one.booking_id] : [];
   };

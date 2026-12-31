@@ -16,7 +16,7 @@ const INDIA = 330 * MINUTE; // India has no summer time, so this never changes
 export type PhaseName = "stopped" | "buffet" | "open" | "night";
 type Phase = { name: PhaseName; buffet?: string };
 
-const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+export const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 // Midnight in India of the day that holds `at`.
 export const startOfDay = (at: number) => Math.floor((at + INDIA) / DAY) * DAY - INDIA;
 // "2026-12-29", the day in India.

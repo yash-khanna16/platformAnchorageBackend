@@ -11,9 +11,10 @@ export type MessageSettings = {
   by_itself: boolean; // the messages go out without a tap. Not before somebody switches it on
   quiet: number; // so many minutes after the front desk wrote in a chat the software stays out of it
   ride: number; // so many minutes after the pick-up a guest is here
+  remind: number; // so many minutes before the pick-up the front desk is told that there is no driver yet
 };
 
-const DEFAULTS: MessageSettings = { name: "Anchorage, Delhi", number: "", houses: [], address: "", by_itself: false, quiet: 30, ride: 60 };
+const DEFAULTS: MessageSettings = { name: "Anchorage, Delhi", number: "", houses: [], address: "", by_itself: false, quiet: 30, ride: 60, remind: 120 };
 
 export async function messageSettings(): Promise<MessageSettings> {
   const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'messages'");
@@ -42,6 +43,7 @@ const CHECKS: { [name in keyof MessageSettings]: (given: unknown) => unknown } =
   by_itself: (given) => given === true,
   quiet: minutes(5, 24 * 60),
   ride: minutes(5, 12 * 60),
+  remind: minutes(5, 24 * 60),
 };
 
 export async function changeSetting(name: unknown, given: unknown) {

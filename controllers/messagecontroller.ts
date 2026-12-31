@@ -1,15 +1,19 @@
 // The pages Arrivals and Messages in the staff app. Under /api/admin/messages.
+import type { Response } from "express";
 import pool from "../db";
 import { lookAfterApproval } from "../service/messages/approval";
 import { arrive, forgetPhotos } from "../service/messages/arrivals";
 import { keepQuiet, startAgain } from "../service/messages/chats";
+import { messagesOf, readArrivalsPage, whatWaits } from "../service/messages/desk";
+import { about } from "../service/messages/originals";
 import { readMessagesPage, tryText } from "../service/messages/page";
-import { findGuest, findMessage, noteMessage, prepareMessage, readArrivalsPage, refuseIfSenseless } from "../service/messages/plan";
-import { whatsAppNumber } from "../service/messages/phone";
+import { problemWithNumber, whatsAppNumber } from "../service/messages/phone";
+import { findGuest, findMessage, noteMessage, prepareMessage, refuseIfSenseless } from "../service/messages/plan";
 import { changeSetting } from "../service/messages/settings";
 import { lookForDueMessages, sendToGuest } from "../service/messages/send";
 import { deleteText, kindOf, saveText, switchText } from "../service/messages/texts";
 import { BadInput } from "../service/ordering/errors";
+import { may } from "../service/staff/access";
 import { answer, text } from "./orderingcontroller";
 
 const bookingOf = (given: any) => text(given?.booking_id, "The booking");
@@ -23,6 +27,23 @@ const seenOf = ({ seen }: any): string | null => {
   throw new BadInput("Please reload the page.");
 };
 
+// Whoever plans the trips and sees no bookings sends only what is about the car.
+const onlyCars = (res: Response) => !may(res.locals.staff, "bookings");
+async function kindFor(given: unknown, res: Response): Promise<string> {
+  const kind = kindOf(given);
+  if (onlyCars(res) && !about((await findMessage(kind)).at).car) throw new BadInput("You don't have access to this message.");
+  return kind;
+}
+
+// ---- On every page
+
+export const fetchWaiting = answer(async (_req, res) => {
+  const sees = { bookings: !onlyCars(res), transport: may(res.locals.staff, "transport") };
+  return (await whatWaits()).filter(({ what, about_car }) => (what === "driver" ? sees.transport : sees.bookings || about_car));
+});
+
+export const checkNumber = answer(async (req) => ({ problem: await problemWithNumber(String(req.query.phone ?? "").slice(0, 60)) }));
+
 // ---- Arrivals
 
 // ?day=2026-12-31, without it today.
@@ -33,15 +54,20 @@ export const fetchArrivals = answer((req) => {
   return readArrivalsPage(at);
 });
 
-// Without a kind the one that is next: right after a booking, after Arrived and after a trip.
-export const fetchMessage = answer((req) => prepareMessage(bookingOf(req.query), req.query.kind ? kindOf(req.query.kind) : null));
+export const fetchGuest = answer((req) => messagesOf(bookingOf(req.query)));
+
+// Without a kind the one that is next: right after a booking and after Arrived. After a trip (?car=1) the
+// next one about the car.
+export const fetchMessage = answer(async (req, res) =>
+  prepareMessage(bookingOf(req.query), req.query.kind ? await kindFor(req.query.kind, res) : null, req.query.car === "1" || onlyCars(res))
+);
 
 // Through the connected number or by email, now.
-export const send = answer((req) => sendToGuest(bookingOf(req.body), kindOf(req.body.kind), seenOf(req.body)));
+export const send = answer(async (req, res) => sendToGuest(bookingOf(req.body), await kindFor(req.body.kind, res), seenOf(req.body)));
 
 // Opened in the front desk's own WhatsApp, or skipped.
-export const noteByHand = answer(async (req) => {
-  const [guest, message] = await Promise.all([findGuest(bookingOf(req.body)), findMessage(kindOf(req.body.kind))]);
+export const noteByHand = answer(async (req, res) => {
+  const [guest, message] = await Promise.all([findGuest(bookingOf(req.body)), findMessage(await kindFor(req.body.kind, res))]);
   const skipped = req.body.skipped === true;
   if (!skipped) refuseIfSenseless(message, guest);
   await noteMessage(guest, message, skipped ? "skipped" : "by_hand", seenOf(req.body));

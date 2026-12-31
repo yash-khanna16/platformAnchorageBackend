@@ -10,6 +10,7 @@ import { spaced, whatsAppNumber } from "./phone";
 const HOUR = 60 * MINUTE;
 
 export type Trip = {
+  id: string | null;
   at: Date;
   place: string; // where it begins, as typed
   driver: string | null;
@@ -21,7 +22,7 @@ export type Trip = {
 // Trips that are over soon move to the logs, while the guest may still be on the way.
 export async function readTrips(bookings: string[]): Promise<Map<string, Trip[]>> {
   const { rows } = await pool.query(
-    `SELECT p.booking_id, m.pickup_time AS at, trim(coalesce(m.pickup_location, '')) AS place, nullif(nullif(trim(m.driver), 'default'), '') AS driver,
+    `SELECT p.booking_id, movement_id AS id, m.pickup_time AS at, trim(coalesce(m.pickup_location, '')) AS place, nullif(nullif(trim(m.driver), 'default'), '') AS driver,
        d.phone AS driver_phone, c.name AS car, nullif(nullif(trim(m.car_number), 'default'), '') AS number
      FROM (SELECT booking_id, movement_id FROM passengers UNION SELECT booking_id, movement_id FROM passengers_logs) p
        JOIN (
@@ -40,15 +41,16 @@ export async function readTrips(bookings: string[]): Promise<Map<string, Trip[]>
 
 const plain = (place: string) => place.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+export const isOurs = (place: string, houses: string[]) => houses.map(plain).filter(Boolean).some((house) => plain(place).startsWith(house));
+
 // It never starts at our own house, and it is within a day of the planned arrival, which may be a rough
 // time. Of several it is the first one until that is long over: whoever missed it gets another. For a
 // guest who is here it is the last one before that.
 export function tripOf(trips: Trip[], arrives: Date, isHere: boolean, houses: string[], now: number): Trip | null {
-  const ours = houses.map(plain).filter(Boolean);
   const latest = arrives.getTime() + (isHere ? HOUR : DAY);
   const possible = trips.filter(({ place, at }) => {
     const time = at.getTime();
-    return time > arrives.getTime() - DAY && time < latest && !ours.some((house) => plain(place).startsWith(house));
+    return time > arrives.getTime() - DAY && time < latest && !isOurs(place, houses);
   });
   const last = possible[possible.length - 1] ?? null;
   return isHere ? last : possible.find(({ at }) => at.getTime() > now - 3 * HOUR) ?? last;
@@ -57,7 +59,7 @@ export function tripOf(trips: Trip[], arrives: Date, isHere: boolean, houses: st
 // ---- What a message says about it
 
 // Staff type "airport t3(6e5013)": Airport T3 (6E5013)
-const placeName = (typed: string) =>
+export const placeName = (typed: string) =>
   typed
     .replace(/\s*\(\s*/g, " (")
     .split(/\s+/)

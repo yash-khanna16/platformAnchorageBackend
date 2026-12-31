@@ -7,14 +7,12 @@ import { Arrival, readGuests } from "./arrivals";
 import { forgetTheOld, isOff, isQuiet, readChats } from "./chats";
 import { about } from "./originals";
 import { companyNumbers } from "./phone";
-import { findGuest, findMessage, noteMessage, numberOf, Planned, planFor, refuseIfSenseless, whoLeftAndGets } from "./plan";
+import { asTold, findGuest, findMessage, isOverdue, noteMessage, numberOf, Planned, planFor, refuseIfSenseless, whoLeftAndGets } from "./plan";
 import { messageSettings } from "./settings";
 import { Message, readTexts } from "./texts";
 import { saidAbout } from "./trips";
 import { isConnected, NotSent, sendTemplate, TEXT_IS_GONE } from "./whatsapp";
 import { mapOf, write } from "./write";
-
-const HOUR = 60 * MINUTE;
 
 type Outcome = { ok: true } | { ok: false; reason: "none" | "unclear" | "company" | "stopped" | "waiting" | "later" | "failed" };
 
@@ -28,7 +26,7 @@ export async function sendToGuest(booking_id: string, kind: string, seen: string
   const to = numberOf(guest, await companyNumbers());
   if ("problem" in to) return { ok: false, reason: to.problem };
   if ((await readChats([to.number])).get(to.number)?.stopped) return { ok: false, reason: "stopped" };
-  const template = await approvedFor(message, guest, await messageSettings());
+  const template = await approvedFor(message, asTold(message, guest), await messageSettings());
   if (!template) return { ok: false, reason: "waiting" };
   const bookings = await noteMessage(guest, message, "sending", seen);
   if (bookings.length === 0) return { ok: true };
@@ -52,7 +50,7 @@ export async function sendToGuest(booking_id: string, kind: string, seen: string
 
 async function letter(guest: Arrival, message: Message, subject: string) {
   const house = await messageSettings();
-  await sendAsEmail(guest.email, { subject, ...write(message, guest, house), address: house.address, map: mapOf(house) });
+  await sendAsEmail(guest.email, { subject, ...write(message, asTold(message, guest), house), address: house.address, map: mapOf(house) });
 }
 
 // What could not be delivered, because the guest's number is not on WhatsApp.
@@ -126,8 +124,7 @@ export async function sendDueMessages(now = Date.now()): Promise<number> {
       // The room was asked for by the front desk, with the tap on Arrived.
       if (at !== "arrived" && isQuiet(chat, now)) return false;
       if (about(at).car) return isSteady(guest, now);
-      // What is long overdue looks odd when it comes by itself. The front desk still can send it.
-      return now - Math.max(from, chat?.quiet_until?.getTime() ?? 0) < HOUR;
+      return !isOverdue(at, Math.max(from, chat?.quiet_until?.getTime() ?? 0), now);
     };
     const due = planFor(guest, all, settings, now).find(isDue);
     if (!due) continue;

@@ -1,6 +1,22 @@
 import { Request, Response } from "express";
 import { addCarService, addDriverService, addMovementService, deleteCarService,fetchEachPassengerService, deleteDriverService, deleteMovementService, deletePassengerFromMovementService, editMovementService, fetchAllCarsService, fetchAllDriversService, fetchAvailableCarsService, fetchAvailableDriversService, fetchMovementService, fetchMovementByBookingIdService } from "../service/movementservice";
+import { choicesFor, chooseDriver as choose, placesUsedMost, saveDriverPhone as savePhone } from "../service/tripchoices";
 import { editMovementDetailsType, movementDetailsType } from "../types/movement";
+import { answer, text } from "./orderingcontroller";
+
+const typed = (value: unknown, max = 40) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+// Who and what is free at the time of a trip, and the choice.
+export const fetchChoices = answer((req) => choicesFor(text(req.query.movement_id, "The trip")));
+export const chooseDriver = answer((req) => {
+  const { movement_id, driver, car, phone } = req.body ?? {};
+  return choose(text(movement_id, "The trip"), text(driver, "The driver"), typed(car) || null, typed(phone) || null);
+});
+export const saveDriverPhone = answer(async (req) => {
+  await savePhone(text(req.body?.name, "The driver"), typed(req.body?.phone));
+  return { ok: true };
+});
+export const fetchPlaces = answer(() => placesUsedMost());
 
 export const fetchMovevment=async(req: Request, res: Response) => {
     try {        

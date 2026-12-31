@@ -57,13 +57,16 @@ export const guestRules: Record<string, Rule> = {
 };
 
 export const messageRules: Record<string, Rule> = {
+  "/fetchWaiting": quiet("bookings", "transport"), // each gets their own part, see the controller
   "/fetchArrivals": quiet("bookings"),
+  "/fetchGuest": quiet("bookings"),
+  "/checkNumber": quiet("bookings"),
   "/arrived": logged("bookings"),
   "/askForPhoto": logged("bookings"),
   "/saveNumber": logged("bookings"),
-  "/fetchMessage": quiet("bookings"),
-  "/noteByHand": logged("bookings"),
-  "/send": logged("bookings"),
+  "/fetchMessage": quiet("bookings", "transport"), // with transport only what is about the car
+  "/noteByHand": logged("bookings", "transport"),
+  "/send": logged("bookings", "transport"),
   "/quiet": logged("bookings"),
   "/fetchTexts": quiet("menu"),
   "/tryText": quiet("menu"),
@@ -117,6 +120,10 @@ export const tripRules: Record<string, Rule> = {
   "/deleteCar": logged("transport"),
   "/addDriver": logged("transport"),
   "/deleteDriver": logged("transport"),
+  "/saveDriverPhone": logged("transport"),
+  "/fetchChoices": quiet("transport"),
+  "/chooseDriver": logged("transport"),
+  "/fetchPlaces": quiet("transport"),
   "/deletePassengerFromMovement": deleting("transport"),
   "/deleteMovementFromMovementId": deleting("transport"),
   "/fetchMovementByBookingId": quiet("bookings"),
