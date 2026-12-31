@@ -42,6 +42,7 @@ export type Booking = {
   arrival: string | null;
   company: string | null;
   gstin: string | null;
+  unchecked: boolean; // nobody knows if the email is right, see codes.ts
   rooms: Room[];
   total: number;
   created_at: Date;
@@ -112,9 +113,10 @@ export type NewBooking = {
   company: string | null;
   gstin: string | null;
   expect: number; // the total the guest saw
+  unchecked: boolean;
 };
 
-export type Refused = { ok: false; reason: "closed" | "taken" | "price" | "limit" | "not_found" | "inside" | "wait"; [more: string]: unknown };
+export type Refused = { ok: false; reason: "closed" | "taken" | "price" | "limit" | "not_found" | "inside" | "wait" | "code" | "email"; [more: string]: unknown };
 export type Found = { ok: true; booking: ReturnType<typeof forGuest> };
 
 export async function book(input: NewBooking, now = Date.now()): Promise<Found | Refused> {
@@ -141,26 +143,44 @@ async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booki
   }
 
   const stock = await readStock(db, now);
-  if (!isOpen(stock)) return { ok: false, reason: "closed" };
-  const parts = divide(stock.settings, input.type, input.plan, input);
-  if (!parts || freeRooms(stock, input.type, input.from, input.to).length < input.rooms) return { ok: false, reason: "taken" };
-  const quote = quoteFor(stock.house, parts);
-  if (quote.total !== input.expect) return { ok: false, reason: "price", quote };
-  // Nothing is paid in advance, so one mobile number can't block room after room.
-  const open = await readWhere(db, "w.phone = $1 AND w.status = 'confirmed'", [input.phone], now);
+  const parts = partsOf(stock, input);
+  if ("ok" in parts) return parts;
+  // Nothing is paid in advance, so one guest can't block room after room.
+  const open = await readWhere(db, "(w.phone = $1 OR w.email = $2) AND w.status = 'confirmed'", [input.phone, input.email], now);
   if (open.filter(({ state }) => state === "confirmed" || state === "inside").length >= stock.house.limits.openBookings) return { ok: false, reason: "limit" };
 
   const rooms = await claimRooms(db, stock, input);
   if (!rooms) return { ok: false, reason: "taken" };
   const code = await newCode(db);
   await db.query(
-    `INSERT INTO website_bookings (id, code, key, type, plan, name, phone, email, arrival, company, gstin)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.name, input.phone, input.email, input.arrival, input.company, input.gstin]
+    `INSERT INTO website_bookings (id, code, key, type, plan, name, phone, email, arrival, company, gstin, unchecked)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.name, input.phone, input.email, input.arrival, input.company, input.gstin, input.unchecked]
   );
   await writeRows(db, input, code, rooms.map((room, index) => ({ room, ...parts[index] })), stock);
   await planEmails(db, input.id, ["booked", "booked_desk"]);
   return { booking: (await readWhere(db, "w.id = $1", [input.id], now))[0], changed: true };
+}
+
+// The guests of every room and what it costs, or why it can't be booked.
+function partsOf(stock: Stock, input: NewBooking): Part[] | Refused {
+  if (!isOpen(stock)) return { ok: false, reason: "closed" };
+  const parts = divide(stock.settings, input.type, input.plan, input);
+  if (!parts || freeRooms(stock, input.type, input.from, input.to).length < input.rooms) return { ok: false, reason: "taken" };
+  const quote = quoteFor(stock.house, parts);
+  return quote.total === input.expect ? parts : { ok: false, reason: "price", quote };
+}
+
+// Before the guest gets a code. Nothing is booked or held yet.
+export async function whyNot(input: NewBooking, now: number): Promise<Refused | null> {
+  if (await sentBefore(pool, input, now)) return null;
+  const parts = partsOf(await readStock(pool, now), input);
+  return "ok" in parts ? parts : null;
+}
+
+export async function isBooked({ id, email }: NewBooking): Promise<boolean> {
+  const { rows } = await pool.query("SELECT 1 FROM website_bookings WHERE id = $1 AND email = $2", [id, email]);
+  return rows.length > 0;
 }
 
 // The same booking once more: tapped twice, sent again after the internet was gone, or sent from a
@@ -187,8 +207,9 @@ async function correct(db: Db, booking: Booking, input: NewBooking): Promise<boo
   const slip = booking.id === id && booking.state === "confirmed" && [booking.name !== name, booking.phone !== phone, booking.email !== email, booking.company !== company, booking.gstin !== gstin];
   if (!slip || !slip.some(Boolean)) return false;
   const rooms = booking.rooms.map(({ booking_id }) => booking_id);
-  await db.query("UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7 WHERE id = $1", [id, name, phone, email, input.arrival, company, gstin]);
-  await db.query("UPDATE bookings SET guest_name = $2, guest_phone = $3, additional_info = $4 WHERE booking_id = ANY($1)", [rooms, name, phone, wishes(input)]);
+  const unchecked = booking.email === email ? booking.unchecked : input.unchecked;
+  await db.query("UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7, unchecked = $8 WHERE id = $1", [id, name, phone, email, input.arrival, company, gstin, unchecked]);
+  await db.query("UPDATE bookings SET guest_name = $2, guest_phone = $3, additional_info = $4 WHERE booking_id = ANY($1)", [rooms, name, phone, wishes({ ...input, unchecked })]);
   await db.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [rooms[0], email]);
   await rememberGuest(db, email, input);
   await planEmails(db, id, ["booked", "booked_desk"]);
@@ -255,8 +276,8 @@ async function writeRows(db: Db, input: NewBooking, code: string, rooms: (Part &
   }
 }
 
-const wishes = ({ arrival, company, gstin }: NewBooking): string =>
-  [arrival && `Arrives ${arrival}`, company && `GST invoice: ${company}, ${gstin}`].filter(Boolean).join(". ");
+const wishes = ({ arrival, company, gstin, unchecked }: NewBooking): string =>
+  [arrival && `Arrives ${arrival}`, company && `GST invoice: ${company}, ${gstin}`, unchecked && "Email not checked, please call"].filter(Boolean).join(". ");
 
 // Somebody we know keeps the details the desk has saved. A stranger could type any email.
 const rememberGuest = (db: Db, email: string, { name, phone }: NewBooking) =>

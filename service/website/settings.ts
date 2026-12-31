@@ -15,6 +15,7 @@ type Days = { from: string; to: string }; // both days included
 
 export type WebsiteSettings = {
   open: boolean;
+  code?: "email" | null; // guests confirm their email before they can book, see codes.ts
   types: Record<string, ForType>; // by the id of the room type
   other: (Days & { type: string; change: number })[]; // a night on these days costs so much more, or less
   closed: Days[];
@@ -22,7 +23,8 @@ export type WebsiteSettings = {
 
 type Db = Pick<PoolClient, "query">;
 const KEY = "website";
-const NOTHING: WebsiteSettings = { open: false, types: {}, other: [], closed: [] };
+const NOTHING: WebsiteSettings = { open: false, code: null, types: {}, other: [], closed: [] };
+type Switches = Pick<WebsiteSettings, "open" | "code">;
 const EMPTY: ForType = { rooms: [], prices: { room: [], breakfast: [] } };
 
 export async function readSettings(db: Db = pool): Promise<WebsiteSettings> {
@@ -79,7 +81,7 @@ const list = (value: unknown): any[] => {
   return value;
 };
 
-export function checkSettings(value: any, roomTypes: RoomType[]): Omit<WebsiteSettings, "open"> {
+export function checkSettings(value: any, roomTypes: RoomType[]): Omit<WebsiteSettings, keyof Switches> {
   const taken = new Set<string>();
   const types: WebsiteSettings["types"] = {};
   for (const type of roomTypes) {
@@ -127,6 +129,7 @@ export async function readForStaff(now = Date.now()): Promise<ForStaff> {
   const ahead = ({ to }: Days) => to >= tonight(now, times);
   const sells = ({ rooms, prices }: ForType) => ({ rooms: rooms.filter((room) => allRooms.includes(room)), prices });
   return {
+    ...NOTHING,
     ...settings,
     other: settings.other.filter(ahead),
     closed: settings.closed.filter(ahead),
@@ -149,21 +152,24 @@ export async function saveSettings(value: any): Promise<ForStaff> {
 
   const { rowCount } = await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object('open', settings.value->'open'), modified_at = now()
-     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}') OR settings.value - 'open' = EXCLUDED.value - 'open'`,
-    [KEY, JSON.stringify({ open: false, ...settings }), value.saved ?? ""]
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object('open', settings.value->'open', 'code', settings.value->'code'), modified_at = now()
+     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}') OR settings.value - '{open,code}'::text[] = EXCLUDED.value - '{open,code}'::text[]`,
+    [KEY, JSON.stringify({ ...NOTHING, ...settings }), value.saved ?? ""]
   );
   if (rowCount === 0) throw new BadInput("Somebody else changed this meanwhile. Please reload the page.");
   return readForStaff();
 }
 
-// The switch works at once, also on a page that is open since the morning.
-export async function switchBookings(open: unknown): Promise<ForStaff> {
-  if (typeof open !== "boolean") throw new BadInput("Please say if the website takes bookings.");
+// The switches work at once, also on a page that is open since the morning. Only what is sent changes.
+export async function switchWebsite({ open, code }: { open?: unknown; code?: unknown }): Promise<ForStaff> {
+  const change: Partial<Switches> = {};
+  if (typeof open === "boolean") change.open = open;
+  if (code === "email" || code === null) change.code = code;
+  if (Object.keys(change).length === 0) throw new BadInput("Something is missing. Please reload the page.");
   await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)
-     ON CONFLICT (key) DO UPDATE SET value = settings.value || jsonb_build_object('open', $3::boolean)`,
-    [KEY, JSON.stringify({ ...NOTHING, open }), open]
+     ON CONFLICT (key) DO UPDATE SET value = settings.value || $3::jsonb`,
+    [KEY, JSON.stringify({ ...NOTHING, ...change }), JSON.stringify(change)]
   );
   return readForStaff();
 }
