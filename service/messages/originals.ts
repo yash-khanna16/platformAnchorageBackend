@@ -194,7 +194,7 @@ export const ORIGINALS: Record<string, Text> = {
     at: "arrived",
     text:
       "Welcome to Anchorage, {name}\n\nYour room is *{room}*.\n\n" +
-      "If you need anything during your stay, such as food, towels or a car, kindly use the button below. Your request goes straight to our team." +
+      "If you need anything during your stay, such as food, towels or a car, kindly use the button below." +
       REGARDS,
     button: { opens: "stay", words: "Open my stay", link: "" },
   }),
