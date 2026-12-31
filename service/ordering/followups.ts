@@ -4,7 +4,7 @@ import pool, { withTransaction } from "../../db";
 import { guestName } from "../../models/guestDetailsSql";
 import { firstName, Stay } from "./guest";
 import { isRealEmail, sendCheckInEmail, sendTeaTimeEmail, sendThankYouEmail, whyNotSent } from "./mail";
-import { readTreat } from "./menu";
+import { readTreat, Treat } from "./menu";
 import { readClock, span, startOfDay } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { priorityQueue } from "../priorityqueue";
@@ -97,16 +97,11 @@ const OWN_ADDRESS = "(SELECT count(DISTINCT other.name) FROM stays other WHERE o
 // Most food is ordered between 4 and 8 pm. The quarter of an hour is for a server that is just being restarted.
 const TEA_TIME = { from: "16:00", to: "16:15" };
 
-// Guests in the house who have not ordered and still have a free dish. An hour after the check-in they have
-// arrived, and an hour before the check-out there is still time to eat. Once per stay: the mark counts for the
-// address, because a room change makes a new booking of the same stay. Nobody gets it on top of the check-in email.
-export async function sendTeaTimeEmails(at = Date.now()): Promise<number> {
-  const [from, to] = span(TEA_TIME, startOfDay(at));
-  if (at < from || at >= to) return 0;
-  const now = readClock(await getOrderingSettings(), at);
-  if (now.phase === "stopped" || now.buffet) return 0;
-
-  await pool.query("DELETE FROM settings WHERE starts_with(key, 'tea_time_email:') AND modified_at < now() - interval '30 days'");
+// Guests in the house who have not ordered and still have a free dish, with two snacks or more for it. An hour
+// after the check-in they have arrived, and an hour before the check-out there is still time to eat. Once per stay:
+// the mark counts for the address, because a room change makes a new booking of the same stay. Nobody gets it on
+// top of the check-in email.
+export async function guestsAtTeaTime(at = Date.now()): Promise<{ stay: Stay; treat: Treat }[]> {
   const { rows } = await pool.query(
     `WITH ${STAYS}
      SELECT DISTINCT ON (s.email) s.booking_id, s.room, s.checkin, s.checkout, s.email, s.guest AS name, '' AS phone, 'now' AS state
@@ -123,12 +118,24 @@ export async function sendTeaTimeEmails(at = Date.now()): Promise<number> {
        )
      ORDER BY s.email, s.checkin DESC`
   );
-
-  let sent = 0;
+  const guests: { stay: Stay; treat: Treat }[] = [];
   for (const stay of rows as Stay[]) {
+    const treat = isRealEmail(stay.email) && (await readTreat(stay, at));
+    if (treat && treat.snacks.length > 1) guests.push({ stay, treat });
+  }
+  return guests;
+}
+
+export async function sendTeaTimeEmails(at = Date.now()): Promise<number> {
+  const [from, to] = span(TEA_TIME, startOfDay(at));
+  if (at < from || at >= to) return 0;
+  const now = readClock(await getOrderingSettings(), at);
+  if (now.phase === "stopped" || now.buffet) return 0;
+
+  await pool.query("DELETE FROM settings WHERE starts_with(key, 'tea_time_email:') AND modified_at < now() - interval '30 days'");
+  let sent = 0;
+  for (const { stay, treat } of await guestsAtTeaTime(at)) {
     try {
-      const treat = isRealEmail(stay.email) && (await readTreat(stay, at));
-      if (!treat || treat.snacks.length < 2) continue;
       // Marked before it is sent: a crash can skip a guest, but nobody gets it twice.
       const { rowCount } = await pool.query("INSERT INTO settings (key, value) VALUES ($1, '{}') ON CONFLICT (key) DO NOTHING", [
         `tea_time_email:${stay.booking_id}`,

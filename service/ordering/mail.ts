@@ -94,7 +94,7 @@ function snackTiles({ free, snacks }: Treat, room: string, source: string): stri
   const to = (url: string, style: string, html: string) => `<a href="${url}" style="display:block;text-decoration:none;font-weight:bold;${style}">${html}</a>`;
   return (
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-collapse:separate;table-layout:fixed">` +
-    row(({ dish, picture, url }) => to(url, "font-size:13px;line-height:18px;color:#4B5563", `<img src="${APP}${picture}" alt="${dish.type === "veg" ? "Veg" : "Non-veg"}" width="100%" style="display:block;width:100%;height:auto;border:0;border-radius:13px 13px 0 0">`), `border-top:${line};border-radius:14px 14px 0 0`) +
+    row(({ dish, picture, url }) => to(url, "font-size:13px;line-height:18px;color:#4B5563", `<img src="${APP}${picture}" alt="${dish.type === "veg" ? "Veg" : "Non-veg"}" width="${Math.floor(460 / shown.length)}" style="display:block;width:100%;height:auto;border:0;border-radius:13px 13px 0 0">`), `border-top:${line};border-radius:14px 14px 0 0`) +
     row(({ dish, url }) => to(url, "padding:2px 5px 0;font-size:14px;line-height:18px;color:#1F2937;word-wrap:break-word", esc(dish.name)), "") +
     row(({ dish, url }) => to(url, "margin:8px;padding:8px 0;border-radius:18px;background:#DC2626;font-size:16px;line-height:20px;color:#FFFFFF", `₹${dish.price}`), `border-bottom:${line};border-radius:0 0 14px 14px`) +
     `</table>`
