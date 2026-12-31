@@ -9,6 +9,7 @@ import pool from "../../db";
 import { guestName, guestPhone } from "../../models/guestDetailsSql";
 import { firstName, oncePerPerson, personKey, shortNames, tokenFor } from "../ordering/guest";
 import { APP } from "../ordering/mail";
+import { HAS_ARRIVED } from "./arrivals";
 import { whatsAppNumber } from "./phone";
 
 const HOUR = 60 * 60 * 1000;
@@ -30,8 +31,7 @@ export async function behindLink(code: string, db: Pick<PoolClient, "query"> = p
   const { rows }: { rows: Traveller[] } = await db.query(
     `SELECT s.booking_id, trim(s.room) AS room, coalesce(${guestName("s", "g")}, '') AS name, ${guestPhone("s", "g")} AS phone, s.checkin,
        s.document_url IS NOT NULL AS checked_in,
-       -- whoever has an ID and no line in arrivals checked in at the front desk before there was this link
-       a.arrived_at IS NOT NULL OR (s.document_url IS NOT NULL AND a.booking_id IS NULL) AS arrived,
+       ${HAS_ARRIVED} AS arrived,
        (SELECT details FROM messages WHERE booking_id = s.booking_id AND kind = 'photo' AND state = 'saved') AS photos
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
      WHERE s.checkout > now()`
@@ -49,14 +49,17 @@ export async function openLink(code: string) {
   const people = await behindLink(code);
   const own = people[0];
   if (!own) return { ok: false, reason: "gone" };
-  const name = firstName(own.name);
-  if (own.arrived) return { ok: true, name, room: own.room, token: tokenFor(own) };
+  if (own.arrived) return { ok: true, room: own.room, token: tokenFor(own) };
   const coming = people.filter((guest) => !guest.arrived);
   const names = shortNames(coming);
-  // `photos` are front and back from the chat, after the guest said yes to them there.
   return {
     ok: true,
-    name,
-    people: coming.map((guest, index) => ({ id: personKey(guest), name: names[index], done: guest.checked_in, photos: guest.photos?.split(" ") ?? [] })),
+    people: coming.map((guest, index) => ({
+      id: personKey(guest),
+      name: names[index],
+      first: firstName(guest.name),
+      done: guest.checked_in,
+      photos: guest.photos?.split(" ") ?? [], // front and back from the chat, after the guest said yes to them there
+    })),
   };
 }

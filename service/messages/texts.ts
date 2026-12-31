@@ -1,158 +1,149 @@
-// Every message to a guest, word for word. {name} and the like are filled in.
+// The messages as staff want them. What they change on the page Messages counts from the next message
+// on; only WhatsApp has to approve a new text first (see approval.ts).
 //
-// The welcome is the front desk's own text. A message that starts a chat has to be approved by Meta
-// before the software may send it, so whoever changes a text here sends it in once more.
-import { fullName } from "../ordering/guest";
-import { clock, dayOf } from "../ordering/hours";
-import { APP, isRealEmail } from "../ordering/mail";
-import type { Arrival, Trip } from "./arrivals";
-import { linkTo } from "./link";
-import { spaced, whatsAppNumber } from "./phone";
-import type { House } from "./settings";
+// A few things stay as they are whatever somebody writes: nobody is asked for an ID in the chat, no
+// room is named before the guest is here, and the page says so before anything is saved.
+import { isDeepStrictEqual } from "util";
+import pool from "../../db";
+import { BadInput } from "../ordering/errors";
+import { madeUpGuest } from "./example";
+import { about, CONDITIONS, Condition, FILL_INS, LINES, MOMENTS, Moment, OPENS, ORIGINALS, Text, What } from "./originals";
+import { messageSettings } from "./settings";
+import { House, write } from "./write";
 
-const ASK_FOR_EMAIL = "*Kindly share your email ID for booking confirmation.*";
-const CAR = "*Driver:* {driver}\n*Car:* {car}\n*Pick-up:* {pickup}";
+export type Live = Pick<Text, "text" | "button"> & { house: House };
+export type Message = Text & { kind: string; on: boolean; live: Live | null };
 
-// `button` stands under the message and opens the guest's personal link.
-// `subject` is for the email that goes out instead when a number is not on WhatsApp.
-type Text = { subject: string; greeting?: string; lines: string[]; button?: string };
-const TEXTS = {
-  // When the booking is made.
-  welcome: {
-    subject: "Your stay at Anchorage",
-    lines: [
-      "Greetings from {house}.",
-      "We will be coordinating your accommodation and transportation during your stay in Delhi from {from} to {to}.",
-      "For any assistance, please contact us on {number} (24/7).",
-      ASK_FOR_EMAIL,
-      "Driver details for your airport pick-up will be shared closer to your arrival.",
-    ],
-  },
-  // An hour before the pick-up.
-  driver: {
-    subject: "Your pick-up",
-    lines: ["Here are the details of your pick-up.", CAR, "You can check in on the way and save time at the front desk."],
-    button: "Check in",
-  },
-  // When the driver, the car or the time is another one after that.
-  change: { subject: "A change to your pick-up", lines: ["There is a change to your pick-up. These are the new details.", CAR], button: "Check in" },
-  // Two hours before the arrival, for guests who come without our car.
-  nocar: {
-    subject: "Check in from your phone",
-    lines: ["We look forward to welcoming you to Anchorage today.", "You can check in from your phone now and save time at the front desk."],
-    button: "Check in",
-  },
-  // When the ID can't be read.
-  again: { subject: "One photo is hard to read", lines: ["One photo from your check-in is hard to read. Kindly take it once more."], button: "Take it again" },
-  // When the guest stands at the front desk. The room is told here for the first time, before that it can change.
-  room: {
-    subject: "Your room at Anchorage",
-    greeting: "Welcome to Anchorage, {name}",
-    lines: [
-      "Your room is *{room}*.",
-      "If you need anything during your stay, such as food, towels or a car, kindly use the button below. Your request goes straight to our team.",
-    ],
-    button: "Open my stay",
-  },
-} satisfies Record<string, Text>;
+export const isOwn = (kind: string) => !Object.keys(ORIGINALS).includes(kind);
+const GROUPS = ["before", "here", "writes"];
 
-export type Kind = keyof typeof TEXTS;
-export const isKind = (kind: unknown): kind is Kind => typeof kind === "string" && Object.keys(TEXTS).includes(kind);
-
-const longDay = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" });
-
-function timeOfDay(at: number): string {
-  const [hour, half] = [parseInt(clock(at)) % 12, clock(at).slice(-2)];
-  if (half === "am") return hour >= 4 ? "morning" : "evening";
-  return hour < 5 ? "afternoon" : "evening";
+// The way they stand on the page: by group, those that came with the software first.
+export async function readTexts(): Promise<Message[]> {
+  const { rows }: { rows: { kind: string; is_on: boolean; data: Text | null; live: Live | null }[] } = await pool.query(
+    "SELECT kind, is_on, data, live FROM message_texts ORDER BY created_at, kind"
+  );
+  const saved = new Map(rows.map((row) => [row.kind, row]));
+  const kinds = [...Object.keys(ORIGINALS), ...[...saved.keys()].filter(isOwn)];
+  return kinds
+    .flatMap((kind) => {
+      const row = saved.get(kind);
+      const text = row?.data ?? ORIGINALS[kind];
+      return text ? [{ ...text, kind, on: row?.is_on ?? true, live: row?.live ?? null }] : [];
+    })
+    .sort((a, b) => GROUPS.indexOf(about(a.at).group) - GROUPS.indexOf(about(b.at).group));
 }
 
-// Staff type places in small letters: "airport t3".
-const placeName = (typed: string) => typed.replace(/(^|\s)[a-z]/g, (start) => start.toUpperCase());
+// ---- Checking
 
-function pickUp({ place, at }: Trip, now: number): string {
-  const time = new Date(at).getTime();
-  return `${placeName(place)}, ${dayOf(time) === dayOf(now) ? "today" : longDay(time)} at ${clock(time, true)}`;
+// Where a sentence asks for the ID itself. "Your email ID" is fine.
+const ID = /\ba+dh?a+r|passport|licen[cs]e|(?<!mail[\s-]{0,2})\bids?\b/i;
+const SEND = /\b(send|share|upload|attach|forward|submit)/i;
+const LONGEST = { chat: 1000, email: 4000 }; // WhatsApp takes 1,024 signs with everything filled in
+const LONGEST_BUTTON = 25;
+
+function problemWithCondition({ what, is, value }: Condition, at: Moment): string | null {
+  const { words, value: typed, answers }: { words: string; value?: string; answers: object } = CONDITIONS[what];
+  if (!Object.keys(answers).includes(is)) return `Please choose again: ${words}.`;
+  if (what === "room" && !about(at).here) return "The room can still change before the guest arrives. So it can only count in messages after Arrived.";
+  if (typed === "times" && !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(value)) return `Please choose both times: ${words}.`;
+  if (typed === "number" && !/^[1-9]\d{0,2}$/.test(value)) return `Please type a number: ${words}.`;
+  if ((typed === "text" || typed === "rooms") && !value) return `Please type something here: ${words}.`;
+  return null;
 }
 
-const joined = (...parts: (string | null)[]) => parts.filter(Boolean).join(", ");
+// What is wrong with a message, in words for the person who writes it.
+export function problemWith(message: Text, house: House): string | null {
+  const { name, at, n, unit, clock, who, subject, text, button } = message;
+  const { timed, here, email, answer } = about(at);
+  const known = [...Object.keys(FILL_INS), ...Object.keys(LINES)];
 
-function facts(guest: Arrival, number: string, now: number): Record<string, string> {
-  const { trip } = guest;
-  const driverNumber = whatsAppNumber(trip?.driver_phone);
+  if (!name) return "Please give the message a name.";
+  if (timed && !(n >= 1 && n <= 999)) return "Please type a number from 1 to 999.";
+  if (timed && unit === "days" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) return "Please choose at what time it goes out.";
+  if (email && !subject) return "Please write a subject.";
+
+  const wrong = [...text.matchAll(/\{([^{}]*)\}/g)].map(([, word]) => word).find((word) => !known.includes(word));
+  if (wrong !== undefined) return `We don't know {${wrong}}. Please pick it from Insert.`;
+  if (/[{}]/.test(text.replace(/\{[^{}]*\}/g, ""))) return "A bracket is missing or too many. Please pick the word from Insert.";
+  const lines = text.split("\n");
+  const inside = lines.map((line) => line.replace(/^\s*\{only [^{}]*\}/, "")).find((line) => /\{only /.test(line));
+  if (inside !== undefined) return "“Only for some guests” belongs at the beginning of a line.";
+  if (!here && lines.some((line) => /\{room\}/.test(line))) return "The room can still change before the guest arrives. So it can only stand in messages after Arrived.";
+  if (!email && text.split(/[\n.!?]/).some((part) => ID.test(part) && SEND.test(part))) return "WhatsApp doesn't allow asking for an ID in the chat. Use the button “Check in”.";
+  if (text.replace(/\{[^{}]*\}/g, "").replace(/\s/g, "").length < 10) return "Please write a text.";
+  if (!email && !answer && /^\{|\}$/.test(text.replace(/\{only [^{}]*\}\s*/g, "").trim())) return "WhatsApp wants a word of your own at the beginning and at the end of a text.";
+  const longest = email ? LONGEST.email : LONGEST.chat;
+  if (write(message, madeUpGuest(at), house).text.length > longest) return `The text is too long. ${email ? "At" : "WhatsApp takes at"} most ${longest.toLocaleString("en-IN")} signs.`;
+
+  if (button) {
+    if (email || answer) return "This message has no button.";
+    if (!button.words) return "Please write what stands on the button.";
+    if (button.words.length > LONGEST_BUTTON) return `At most ${LONGEST_BUTTON} signs fit on the button.`;
+    if (button.opens === "page" && !/^https:\/\/[^\s{}]+\.[^\s{}]+$/.test(button.link)) return "Please paste the whole address of the page, beginning with https://";
+  }
+  for (const condition of who) {
+    const problem = problemWithCondition(condition, at);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+// ---- Saving
+
+const typed = (given: unknown, most: number) => (typeof given === "string" ? given.replace(/\r\n?/g, "\n").trim().slice(0, most) : "");
+
+// Only what a message is made of. The page can't leave out anything or bring more along.
+export function readMessage(kind: string, given: any): Text {
+  const original = ORIGINALS[kind];
+  const at: Moment = given?.at;
+  if (!Object.keys(MOMENTS).includes(at)) throw new BadInput("Please choose when it goes out.");
+  if (about(at).alone ? original?.at !== at : original && about(original.at).stays && original.at !== at) throw new BadInput("This message can't go out at another moment.");
+  const who = Array.isArray(given.who) ? given.who : [];
+  if (who.length > 3 || new Set(who.map((one: any) => one?.what)).size < who.length) throw new BadInput("Please use every condition once, and at most three.");
+  if (who.some((one: any) => !Object.keys(CONDITIONS).includes(one?.what))) throw new BadInput("This condition is not known.");
+  const button = given.button && Object.keys(OPENS).includes(given.button.opens) ? given.button : null;
+  const unit = ["minutes", "hours", "days"].includes(given.unit) ? given.unit : "hours";
   return {
-    time: timeOfDay(now),
-    name: fullName(guest) || "Guest",
-    from: longDay(guest.arrives.getTime()),
-    to: longDay(guest.checkout.getTime()),
-    number,
-    room: guest.room,
-    driver: trip?.driver ? joined(fullName({ name: trip.driver }), driverNumber ? spaced(driverNumber) : trip.driver_phone) : "",
-    car: trip ? joined(trip.car, trip.number) : "",
-    pickup: trip ? pickUp(trip, now) : "",
+    name: typed(given.name, 60).replace(/\s+/g, " "),
+    at,
+    n: Number.isInteger(given.n) ? given.n : 1,
+    unit,
+    clock: typed(given.clock, 5) || "18:00",
+    by_itself: given.by_itself === true,
+    who: who.map((one: any): Condition => ({ what: one.what as What, is: typed(one.is, 20), value: typed(one.value, 200).replace(/\s+/g, " ") })),
+    subject: about(at).email ? typed(given.subject, 150).replace(/\s+/g, " ") : "",
+    text: typed(given.text, 5000),
+    button: button && { opens: button.opens, words: typed(button.words, 60).replace(/\s+/g, " "), link: button.opens === "page" ? typed(button.link, 500) : "" },
   };
 }
 
-// With {name} and the like still in it. The house is always the same, so Meta gets it as words.
-function pattern(kind: Kind, emailIsKnown: boolean, house: string): string {
-  const text: Text = TEXTS[kind];
-  const lines = text.lines.filter((line) => !(emailIsKnown && line === ASK_FOR_EMAIL));
-  return [text.greeting ?? "Good {time}, {name}", ...lines, "Regards,\nTeam Anchorage"].join("\n\n").replace("{house}", house);
+// A new one gets its name from the page. So the same tap once more, on a bad line, saves it once.
+const OWN = /^own_[a-z0-9]{6,20}$/;
+export function kindOf(given: unknown): string {
+  if (typeof given === "string" && (!isOwn(given) || OWN.test(given))) return given;
+  throw new BadInput("This message is not known.");
 }
 
-export type Message = {
-  kind: Kind;
-  subject: string;
-  text: string;
-  button: { words: string; link: string } | null;
-  by_hand: string; // for the front desk's own WhatsApp, where a message can't have a button
-  template: string; // how it is called at Meta
-  values: Record<string, string>; // what is filled in there
-};
-
-// The link in place of the button: right after the last sentence, or else on lines of its own.
-function withLink(text: string, words: string, link: string): string {
-  const [body, regards] = text.replace("the button below", "this link").split(/(?=\n\nRegards,)/);
-  return `${body.endsWith(".") ? body.slice(0, -1) : `${body}\n\n${words}`}:\n${link}${regards}`;
+export async function saveText(kind: string, given: any): Promise<{ ok: true } | { ok: false; problem: string }> {
+  const text = readMessage(kind, given);
+  const problem = problemWith(text, await messageSettings());
+  if (problem) return { ok: false, problem };
+  const data = isDeepStrictEqual(text, ORIGINALS[kind]) ? null : text;
+  await pool.query(
+    `INSERT INTO message_texts (kind, data, is_on) VALUES ($1, $2, $3)
+     ON CONFLICT (kind) DO UPDATE SET data = excluded.data, is_on = excluded.is_on, modified_at = now()`,
+    [kind, data && JSON.stringify(data), given.on !== false]
+  );
+  return { ok: true };
 }
 
-export function writeMessage(kind: Kind, guest: Arrival, { name: house, number }: House, now = Date.now()): Message {
-  const emailIsKnown = isRealEmail(guest.email);
-  const known = facts(guest, number, now);
-  const values: Record<string, string> = {};
-  const text = pattern(kind, emailIsKnown, house).replace(/\{(\w+)\}/g, (_, fact) => (values[fact] = known[fact].replace(/\s+/g, " ").trim()));
-  const { subject, button }: Text = TEXTS[kind];
-  const link = linkTo(guest.booking_id);
-  return {
-    kind,
-    subject,
-    text,
-    button: button ? { words: button, link } : null,
-    by_hand: button ? withLink(text, button, link) : text,
-    template: kind === "welcome" && emailIsKnown ? "welcome_email_known" : kind,
-    values,
-  };
+export async function switchText(kind: string, on: boolean) {
+  const { rowCount } = await pool.query("UPDATE message_texts SET is_on = $2, modified_at = now() WHERE kind = $1", [kind, on]);
+  if (!rowCount && isOwn(kind)) throw new BadInput("This message is not there any more. Please reload the page.");
+  if (!rowCount) await pool.query("INSERT INTO message_texts (kind, is_on) VALUES ($1, $2) ON CONFLICT (kind) DO UPDATE SET is_on = excluded.is_on", [kind, on]);
 }
 
-// The same texts the way Meta wants them for its approval, each with an example.
-export function templates(example: Arrival, house: House) {
-  const kinds = Object.keys(TEXTS) as Kind[];
-  const all = kinds.flatMap((kind) => (kind === "welcome" ? [{ ...example, email: "" }, example] : [example]).map((guest) => ({ kind, guest })));
-  return all.map(({ kind, guest }) => {
-    const { template, values, button } = writeMessage(kind, guest, house);
-    return {
-      name: template,
-      language: "en",
-      category: "UTILITY",
-      parameter_format: "named",
-      components: [
-        {
-          type: "BODY",
-          text: pattern(kind, isRealEmail(guest.email), house.name).replace(/\{(\w+)\}/g, "{{$1}}"),
-          example: { body_text_named_params: Object.entries(values).map(([param_name, example]) => ({ param_name, example })) },
-        },
-        ...(button ? [{ type: "BUTTONS", buttons: [{ type: "URL", text: button.words, url: `${APP}/g/{{1}}`, example: [button.link] }] }] : []),
-      ],
-    };
-  });
+export async function deleteText(kind: string) {
+  if (!isOwn(kind)) throw new BadInput("This message comes with the software. You can switch it off.");
+  await pool.query("DELETE FROM message_texts WHERE kind = $1", [kind]);
 }

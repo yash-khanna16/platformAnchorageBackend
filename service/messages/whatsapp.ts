@@ -2,21 +2,25 @@
 //
 // This is the format of Meta's Cloud API. Companies that connect a number for others speak it too, so
 // only the address and the key are different there. All of it stands in one setting of the server:
-//   WHATSAPP={"url":"https://graph.facebook.com/v24.0","token":"…","number_id":"…","secret":"…","verify":"…"}
+//   WHATSAPP={"url":"https://graph.facebook.com/v25.0","token":"…","account":"…","number_id":"…","word":"…","secret":"…"}
 // Without it nothing is sent, and the front desk sends every message from its own WhatsApp.
+//
+// `word` is a long random one. It ends the address that WhatsApp calls, /api/whatsapp/<word>, and is the
+// code word when that is entered. `secret` signs every call. It belongs to whoever's app is connected, so
+// with another company's app there is none, and only the word shows that a call comes from WhatsApp.
 import { createHmac, timingSafeEqual } from "crypto";
 import http from "http";
 import https from "https";
-import type { Message } from "./texts";
 
-type Connection = { url: string; token: string; number_id: string; secret: string; verify: string };
+type Connection = { url: string; token: string; account: string; number_id: string; word: string; secret?: string };
 
 function readConnection(): Connection | null {
   if (!process.env.WHATSAPP) return null;
   try {
     const given = JSON.parse(process.env.WHATSAPP);
-    const missing = ["url", "token", "number_id", "secret", "verify"].filter((field) => !given[field]);
-    if (missing.length === 0) return given;
+    const missing = ["url", "token", "account", "number_id", "word"].filter((field) => !given[field]);
+    if (missing.length === 0 && String(given.word).length >= 24) return given;
+    if (missing.length === 0) missing.push("word of at least 24 signs");
     console.error(`WhatsApp is not connected, WHATSAPP has no ${missing.join(", ")}`);
   } catch {
     console.error("WhatsApp is not connected, WHATSAPP can't be read");
@@ -24,13 +28,15 @@ function readConnection(): Connection | null {
   return null;
 }
 const connection = readConnection();
+export const account = connection?.account;
 export const isConnected = connection !== null && !process.env.TRIAL; // a release that is tested beside the live server sends nothing
 
 // ---- Asking
 
 const PATIENCE = 20 * 1000;
 
-function ask(url: string, method: "GET" | "POST", body?: object): Promise<{ status: number; body: Buffer }> {
+type Method = "GET" | "POST" | "DELETE";
+function ask(url: string, method: Method, body?: object): Promise<{ status: number; body: Buffer }> {
   return new Promise((resolve, reject) => {
     const request = (url.startsWith("http:") ? http : https).request(
       url,
@@ -57,22 +63,22 @@ const read = (body: Buffer) => {
   }
 };
 
-// Used by scripts/whatsapp-texts.js, which hands our texts in for approval.
-export async function askAbout(path: string, method: "GET" | "POST", body?: object) {
-  if (!connection) throw new Error("WhatsApp is not connected");
+export async function askAbout(path: string, method: Method, body?: object) {
+  if (!connection || !isConnected) throw new Error("WhatsApp is not connected");
   const answer = await ask(`${connection.url}/${path}`, method, body);
   return { status: answer.status, said: read(answer.body) };
 }
 
 // `later`: it surely did not go out, and the same can go out in a minute.
 export class NotSent extends Error {
-  constructor(readonly later: boolean, why: string) {
+  constructor(readonly later: boolean, why: string, readonly code?: number) {
     super(why);
   }
 }
 const BALANCE = 131042; // nothing is left to pay with
 const NOT_OUR_DAY = [0, 3, 10, 190, 200, 368, 131005, 131031, 131045, 133010]; // the key or the account
 const COME_BACK = [4, 80007, 130429, 131016, 131056, 131057]; // busy, or closed for a moment
+export const TEXT_IS_GONE = [132001, 132015, 132016]; // it was approved once, and somebody took it away or WhatsApp paused it
 const NOT_REACHED = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"];
 
 // What stops all messages, until one goes out again. The page Arrivals says so.
@@ -102,21 +108,28 @@ async function send(to: string, content: object): Promise<string> {
   }
   const code = said?.error?.code;
   noteTrouble(code);
-  throw new NotSent(answer.status >= 500 || answer.status === 429 || COME_BACK.includes(code), `${answer.status} ${code ?? ""}`.trim());
+  const later = answer.status >= 500 || answer.status === 429 || [...COME_BACK, ...TEXT_IS_GONE].includes(code);
+  throw new NotSent(later, `${answer.status} ${code ?? ""}`.trim(), code);
 }
 
 // ---- What can be sent
 
-// A text that Meta has approved. Only such a one can start a chat.
-export const sendMessage = (to: string, { template, values, button }: Message) =>
+// A text that WhatsApp has approved, see approval.ts. Only such a one can begin a chat.
+export type Template = {
+  name: string;
+  body: string;
+  values: Record<string, string>; // what is filled in for one guest
+  button: { words: string; address: string; end: string | null } | null; // the end of the address, where it is a guest's own
+};
+export const sendTemplate = (to: string, { name, values, button }: Template) =>
   send(to, {
     type: "template",
     template: {
-      name: template,
+      name,
       language: { code: "en" },
       components: [
-        { type: "body", parameters: Object.entries(values).map(([parameter_name, text]) => ({ type: "text", parameter_name, text })) },
-        ...(button ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: button.link.split("/").pop() }] }] : []),
+        ...(Object.keys(values).length > 0 ? [{ type: "body", parameters: Object.entries(values).map(([parameter_name, text]) => ({ type: "text", parameter_name, text })) }] : []),
+        ...(button?.end ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: button.end }] }] : []),
       ],
     },
   });
@@ -131,27 +144,34 @@ export const askWithButtons = (to: string, text: string, buttons: Record<string,
     interactive: { type: "button", body: { text }, action: { buttons: Object.entries(buttons).map(([id, title]) => ({ type: "reply", reply: { id, title } })) } },
   });
 
-// A picture from the chat. WhatsApp first says where it is.
+// A picture from the chat. WhatsApp first says where it is. A company in between keeps that address to
+// itself and hands the picture out under its own.
 const LARGEST = 25 * 1024 * 1024;
 export async function fetchPicture(id: string): Promise<{ file: Buffer; type: string }> {
   const where = await ask(`${connection?.url}/${id}`, "GET");
   const { url, mime_type, file_size } = read(where.body) ?? {};
   if (!url || file_size > LARGEST) throw new Error(`WhatsApp does not give the picture out: ${where.status}, ${file_size} bytes`);
-  const { status, body } = await ask(url, "GET");
+  const direct = connection?.url.startsWith("https://graph.facebook.com/");
+  const { status, body } = await ask(direct ? url : `${connection?.url}/${id}/content`, "GET");
   if (status !== 200 || body.length === 0) throw new Error(`WhatsApp does not give the picture out: ${status}`);
   return { file: body, type: mime_type };
 }
 
 // ---- What comes in
 
-// Everything that WhatsApp tells us is signed.
-export function isFromWhatsApp(body: Buffer, signature: unknown): boolean {
-  if (!connection || typeof signature !== "string") return false;
-  const right = Buffer.from(`sha256=${createHmac("sha256", connection.secret).update(body).digest("hex")}`);
-  const given = Buffer.from(signature);
-  return given.length === right.length && timingSafeEqual(given, right);
-}
+const same = (given: unknown, right: string) => {
+  const [a, b] = [Buffer.from(String(given ?? "")), Buffer.from(right)];
+  return a.length === b.length && timingSafeEqual(a, b);
+};
 
 // Asked once, when the number is connected.
-export const isOurWord = (word: unknown) => connection !== null && word === connection.verify;
+export const isOurWord = (word: unknown) => connection !== null && same(word, connection.word);
+
+export function isFromWhatsApp(body: Buffer, word: unknown, signature: unknown): boolean {
+  if (!connection) return false;
+  if (!connection.secret) return isOurWord(word);
+  return same(signature, `sha256=${createHmac("sha256", connection.secret).update(body).digest("hex")}`);
+}
+
+export const isOurAccount = (id: unknown) => connection !== null && id === connection.account;
 export const isOurNumber = (number_id: unknown) => connection !== null && number_id === connection.number_id;

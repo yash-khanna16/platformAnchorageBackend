@@ -8,20 +8,25 @@ import pool from "../../db";
 import { saveGuestEmail } from "../guestservice";
 import { namePhoto } from "../ordering/checkin";
 import { fullName, personKey } from "../ordering/guest";
-import { isRealEmail, sendAsEmail, whyNotSent } from "../ordering/mail";
+import { MINUTE } from "../ordering/hours";
+import { isRealEmail, whyNotSent } from "../ordering/mail";
 import { keepFile } from "../ordering/storage";
-import { Arrival, arrivalOf, guestsWith } from "./arrivals";
-import { deskWrote, isQuiet, readChats, setStopped } from "./chats";
-import { confirmBooking } from "./confirmation";
+import { Arrival, guestsWith } from "./arrivals";
+import { deskWrote, isOff, isQuiet, readChats, setStopped } from "./chats";
 import { codeOf, linkTo } from "./link";
+import type { Moment } from "./originals";
+import { emailIsKnown, sendAsEmailInstead } from "./send";
 import { messageSettings } from "./settings";
-import { isKind, writeMessage } from "./texts";
-import { answerWithLink, answerWithText, askWithButtons, fetchPicture, isOurNumber, noteTrouble } from "./whatsapp";
+import { readTexts } from "./texts";
+import { answerWithLink, answerWithText, askWithButtons, fetchPicture, isOurAccount, isOurNumber, noteTrouble } from "./whatsapp";
+import { write } from "./write";
 
-const HOUR = 60 * 60 * 1000;
+const HOUR = 60 * MINUTE;
 
 export async function takeIn(told: any) {
-  for (const { field, value } of (told?.entry ?? []).flatMap((entry: any) => entry?.changes ?? [])) {
+  if (told?.object !== "whatsapp_business_account") return;
+  const entries = (told.entry ?? []).filter((entry: any) => isOurAccount(entry?.id));
+  for (const { field, value } of entries.flatMap((entry: any) => entry.changes ?? [])) {
     if (!isOurNumber(value?.metadata?.phone_number_id)) continue;
     if (field === "smb_message_echoes") for (const { to, timestamp } of value.message_echoes ?? []) if (to) await deskWrote(to, Number(timestamp) * 1000);
     if (field === "messages") {
@@ -51,25 +56,25 @@ async function becameOf({ id, status, errors }: { id: string; status: string; er
   ]);
   if (code !== NOT_ON_WHATSAPP) return;
   for (const { booking_id, kind } of rows) {
-    const guest = await arrivalOf(booking_id);
-    if (!guest || !isKind(kind) || !isRealEmail(guest.email)) continue;
-    try {
-      await sendAsEmail(guest.email, writeMessage(kind, guest, await messageSettings()));
-      await pool.query("UPDATE messages SET state = 'by_email' WHERE booking_id = $1 AND kind = $2", [booking_id, kind]);
-    } catch (error) {
-      console.error("A message could not go out as an email either:", whyNotSent(error));
-    }
+    await sendAsEmailInstead(booking_id, kind).catch((error) => console.error("A message could not go out as an email either:", whyNotSent(error)));
   }
 }
 
 // ---- What guests write
+
+// The words for an answer. Null when staff switched it off, or everything that goes out by itself.
+async function answerTo(at: Moment, guest: Arrival): Promise<string | null> {
+  const [all, settings] = await Promise.all([readTexts(), messageSettings()]);
+  const message = all.find((one) => one.at === at && one.on);
+  return message && settings.by_itself ? write(message, guest, settings).text : null;
+}
 
 async function guestWrote(number: string, message: any) {
   const words: string = message.text?.body ?? message.button?.text ?? "";
   if (/^\W*stop\W*$/i.test(words)) return setStopped(number, true);
   if (/^\W*start\W*$/i.test(words)) return setStopped(number, false);
   const chat = (await readChats([number])).get(number);
-  const silent = isQuiet(chat) || Boolean(chat?.stopped);
+  const silent = isQuiet(chat) || isOff(chat) || Boolean(chat?.stopped);
   const yesOrNo = /^\W*(yes|no)\W*$/i.exec(words)?.[1].toLowerCase();
   if (words && !yesOrNo) return emailCame(number, words, silent);
   if (silent) return; // the front desk is there
@@ -99,19 +104,18 @@ async function emailCame(number: string, words: string, silent: boolean) {
   const names = guests[0].name.toLowerCase().split(/[\s.]+/);
   const around = words.replace(ADDRESS, " ").toLowerCase().match(/[^\s\d.,:;!?()<>"_\-–—*]+/g) ?? [];
   if (!around.every((word) => AROUND.has(word) || names.includes(word))) return;
+  const answer = silent ? null : await answerTo("email_sent", { ...guests[0], email });
   for (const { booking_id } of guests) {
     await saveGuestEmail(booking_id, email);
+    // Written down also without an answer: that is how a second address is known to correct this one.
     await pool.query(
-      `INSERT INTO messages (booking_id, kind, state, details) VALUES ($1, 'thanks', 'sent', $2)
-       ON CONFLICT (booking_id, kind) DO UPDATE SET details = excluded.details, at = now()`,
-      [booking_id, email]
+      `INSERT INTO messages (booking_id, kind, state, details) VALUES ($1, 'thanks', $3, $2)
+       ON CONFLICT (booking_id, kind) DO UPDATE SET details = excluded.details, state = excluded.state, at = now()`,
+      [booking_id, email, answer ? "sent" : "saved"]
     );
-    await confirmBooking(booking_id);
+    await emailIsKnown(booking_id);
   }
-  if (!silent) {
-    const name = fullName(guests[0]) || "Guest";
-    await answerWithText(number, `Thank you, ${name}. Your booking confirmation is on its way to ${email}.\n\nIf this is not right, kindly send us the correct email ID.`);
-  }
+  if (answer) await answerWithText(number, answer);
 }
 
 // ---- A photo in the chat
@@ -127,19 +131,20 @@ const stillToCheckIn = (guest: Arrival) => !guest.front && !guest.arrived_at && 
 async function photoCame(number: string, picture: { id: string; mime_type: string }) {
   const guests = (await guestsWith(number)).filter(stillToCheckIn);
   if (guests.length === 0 || !KINDS[picture.mime_type]) return;
-  const link = linkTo(guests[0].booking_id);
-  if (new Set(guests.map(fullName)).size > 1) return answerWithLink(number, "Kindly complete your check-in here.", "Check in", link);
+  const [guest] = guests;
+  const question = await answerTo("photo_sent", guest);
+  if (!question) return;
+  if (new Set(guests.map(fullName)).size > 1) return answerWithLink(number, "Kindly complete your check-in here.", "Check in", linkTo(guest.booking_id));
 
   // The front and the back often come one after the other. They are asked about once.
-  const [guest] = guests;
-  const asked = guest.sent.photo?.state === "asked" && Date.now() - new Date(guest.sent.photo.at).getTime() < 10 * 60 * 1000 ? guest.sent.photo.details!.split(" ") : [];
+  const asked = guest.sent.photo?.state === "asked" && Date.now() - new Date(guest.sent.photo.at).getTime() < 10 * MINUTE ? guest.sent.photo.details!.split(" ") : [];
   if (asked.includes(picture.id)) return;
   await pool.query(
     `INSERT INTO messages (booking_id, kind, state, details) VALUES ($1, 'photo', 'asked', $2)
      ON CONFLICT (booking_id, kind) DO UPDATE SET state = 'asked', details = excluded.details, at = now()`,
     [guest.booking_id, [...asked, picture.id].slice(-2).join(" ")]
   );
-  if (asked.length === 0) await askWithButtons(number, `Thank you, ${fullName(guest) || "Guest"}. Is this photo for your check-in?`, { [YES]: "Yes", "photo-no": "No" });
+  if (asked.length === 0) await askWithButtons(number, question, { [YES]: "Yes", "photo-no": "No" });
 }
 
 async function photoAnswered(number: string, pressed: unknown) {

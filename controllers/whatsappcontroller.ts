@@ -1,4 +1,4 @@
-// The address that WhatsApp calls, under /api/whatsapp. Only signed calls count.
+// The address that WhatsApp calls, /api/whatsapp/<word>. See service/messages/whatsapp.ts.
 import { Request, Response } from "express";
 import { takeIn } from "../service/messages/inbox";
 import { isFromWhatsApp, isOurWord } from "../service/messages/whatsapp";
@@ -16,7 +16,7 @@ let before: Promise<unknown> = Promise.resolve();
 const aMinute = () => new Promise((resolve) => setTimeout(resolve, 60 * 1000));
 
 export const hear = async (req: Request, res: Response) => {
-  if (!Buffer.isBuffer(req.body) || !isFromWhatsApp(req.body, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
+  if (!Buffer.isBuffer(req.body) || !isFromWhatsApp(req.body, req.params.word, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
   const mine = Promise.race([before, aMinute()]).then(() => takeIn(JSON.parse(req.body.toString())));
   before = mine.catch(() => {});
   try {

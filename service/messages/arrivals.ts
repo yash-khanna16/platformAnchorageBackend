@@ -4,19 +4,22 @@
 // button Arrived is for. Whoever checks in at the front desk, as before, has arrived by that.
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
+import { getCompanyNames } from "../../models/analyticsmodel";
 import { guestCompany, guestName, guestPhone } from "../../models/guestDetailsSql";
 import { tellStaffMealsChanged } from "../../socket";
+import { letters, OtherName } from "../companynames";
 import { BadInput } from "../ordering/errors";
 import { planCheckInEmail } from "../ordering/followups";
-import { DAY, startOfDay } from "../ordering/hours";
+import { MINUTE } from "../ordering/hours";
 import { whatsAppNumber } from "./phone";
 import { messageSettings } from "./settings";
-import type { Kind } from "./texts";
+import { readTrips, Said, Trip, tripOf } from "./trips";
 
-const HOUR = 60 * 60 * 1000;
+const HOUR = 60 * MINUTE;
 
-export type Trip = { at: string; place: string; driver: string | null; driver_phone: string | null; car: string | null; number: string | null };
-export type Sent = { state: string; at: string; details: string | null };
+// A message of which kind went out, or what else became of it. `at` keeps the parts of a second, so
+// that it says exactly which one somebody has seen (see noteMessage).
+export type Sent = { state: string; at: string; details: string | null; car: Partial<Said> | null };
 export type Arrival = {
   booking_id: string;
   name: string;
@@ -24,95 +27,102 @@ export type Arrival = {
   room: string;
   email: string;
   phone: string; // as typed
+  booked_at: Date | null; // empty for bookings that the front desk didn't make
   arrives: Date; // the planned arrival, and once the guest is there the real one
   checkin: Date; // the same, but for a guest who changed rooms since: that begins a new booking
   checkout: Date;
+  changed_rooms: boolean; // the end of the time in the old room, not of the stay
   front: string | null;
   back: string | null;
+  photo_refused_at: Date | null;
   arrived_at: Date | null;
+  arrival_noted: boolean; // false for whoever was here before there was this page
   trip: Trip | null; // the hotel car that brings the guest to us
-  sent: Partial<Record<Kind | "thanks" | "photo", Sent>>;
+  sent: Record<string, Sent>;
 };
 
-// What the message about the car says. Another text here later means that something changed.
-export const tripDetails = (trip: Trip) => [trip.driver, trip.driver_phone, trip.car, trip.number, trip.place, new Date(trip.at).getTime()].join("|");
+// Whoever has an ID and no time for it checked in at the front desk before there was the personal link.
+export const HAS_ARRIVED = "CASE WHEN a.checked_in_at IS NULL THEN s.document_url IS NOT NULL ELSE a.arrived_at IS NOT NULL END";
 
-// A trip from the airport or a station begins around the planned arrival, and never at our own house.
-async function readArrivals(which: string, values: unknown[]): Promise<Arrival[]> {
-  const { houses } = await messageSettings();
-  const { rows } = await pool.query(
+const STAY = "booking_id, room, checkin, checkout, guest_email, guest_name, guest_phone, guest_company, document_url, document_url_back";
+const ALSO_ENDED = `(SELECT ${STAY} FROM bookings UNION ALL SELECT ${STAY} FROM logs)`;
+
+async function readStays(which: string, values: unknown[], now: number, from = "bookings"): Promise<Arrival[]> {
+  const { rows }: { rows: Arrival[] } = await pool.query(
     `SELECT s.booking_id, trim(coalesce(${guestName("s", "g")}, '')) AS name, trim(coalesce(${guestCompany("s", "g")}, '')) AS company,
        trim(s.room) AS room, trim(coalesce(s.guest_email, '')) AS email, trim(coalesce(${guestPhone("s", "g")}, '')) AS phone,
-       coalesce(before.checkin, s.checkin) AS arrives, s.checkin, s.checkout, s.document_url AS front, s.document_url_back AS back,
-       CASE WHEN a.booking_id IS NULL AND s.document_url IS NOT NULL THEN s.checkin ELSE a.arrived_at END AS arrived_at,
-       (SELECT to_jsonb(trip) FROM (
-          SELECT m.pickup_time AS at, trim(m.pickup_location) AS place, nullif(m.driver, 'default') AS driver, d.phone AS driver_phone,
-            c.name AS car, nullif(m.car_number, 'default') AS number
-          FROM passengers p JOIN movement m ON m.movement_id = p.movement_id
-            LEFT JOIN drivers d ON d.name = m.driver LEFT JOIN cars c ON c.number = m.car_number
-          WHERE p.booking_id = s.booking_id AND lower(trim(m.pickup_location)) <> ALL($1)
-            AND m.pickup_time BETWEEN s.checkin - interval '8 hours' AND s.checkin + interval '3 hours'
-          ORDER BY m.pickup_time LIMIT 1
-        ) trip) AS trip,
-       (SELECT coalesce(jsonb_object_agg(kind, jsonb_build_object('state', state, 'at', at, 'details', details)), '{}')
+       a.booked_at, coalesce(before.checkin, s.checkin) AS arrives, s.checkin, s.checkout, extract(second FROM s.checkout) <> 0 AS changed_rooms,
+       s.document_url AS front, s.document_url_back AS back, a.photo_refused_at,
+       CASE WHEN ${HAS_ARRIVED} THEN coalesce(a.arrived_at, s.checkin) END AS arrived_at, a.arrived_at IS NOT NULL AS arrival_noted,
+       (SELECT coalesce(jsonb_object_agg(kind, jsonb_build_object('state', state, 'at', at, 'details', details, 'car', car)), '{}')
         FROM messages WHERE booking_id = s.booking_id) AS sent
-     FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
+     FROM ${from} s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
        LEFT JOIN (
          -- the stay in the old room ended at the very moment this one began (see editBookingData)
-         SELECT checkout, guest_name, min(checkin) AS checkin
-         FROM (SELECT checkin, checkout, guest_name FROM bookings UNION ALL SELECT checkin, checkout, guest_name FROM logs) past
+         SELECT checkout, guest_name, min(checkin) AS checkin FROM ${ALSO_ENDED} past
          WHERE extract(second FROM checkout) <> 0 GROUP BY checkout, guest_name
        ) before ON before.checkout = s.checkin AND before.guest_name IS NOT DISTINCT FROM s.guest_name
      WHERE ${which}
      ORDER BY arrives, s.booking_id`,
-    [houses.map((house) => house.trim().toLowerCase()), ...values]
+    values
   );
-  return rows;
+  const [trips, { houses }, names] = await Promise.all([readTrips(rows.map((guest) => guest.booking_id)), messageSettings(), getCompanyNames()]);
+  const nameOf = new Map<string, string>(names.rows.map(({ typed, company }: OtherName) => [letters(typed), company])); // one company in several spellings
+  return rows.map((guest) => ({
+    ...guest,
+    company: nameOf.get(letters(guest.company)) ?? guest.company,
+    trip: tripOf(trips.get(guest.booking_id) ?? [], guest.arrives, Boolean(guest.arrived_at), houses, now),
+  }));
 }
 
-export const arrivalsBetween = (from: number, to: number) =>
-  readArrivals("s.checkout > now() AND coalesce(before.checkin, s.checkin) >= $2 AND coalesce(before.checkin, s.checkin) < $3", [new Date(from), new Date(to)]);
+// Everybody who is here or still comes.
+export const readGuests = (now = Date.now()) => readStays("s.checkout > $1", [new Date(now)], now);
 
-// Everybody who arrives on the day that holds `at`. On the day itself also who should have come in the
-// twelve hours before and is still on the way.
-export async function arrivalsOn(at: number): Promise<Arrival[]> {
-  const from = startOfDay(at);
-  const late = startOfDay(Date.now()) === from ? Date.now() - 12 * HOUR : from;
-  const arrivals = await arrivalsBetween(Math.min(from, late), from + DAY);
-  return arrivals.filter((guest) => guest.arrives.getTime() >= from || !guest.arrived_at);
-}
+// Who left between these two moments.
+export const whoLeft = (from: number, to: number) => readStays("s.checkout > $1 AND s.checkout <= $2", [new Date(from), new Date(to)], to, ALSO_ENDED);
 
-// Whose number it is, among everybody who is here or still comes.
+// Also after the stay.
+export const arrivalOf = async (booking_id: string): Promise<Arrival | undefined> => (await readStays("s.booking_id = $1", [booking_id], Date.now(), ALSO_ENDED))[0];
+
+// Once a pick-up is entered, its time says more than the one of the booking.
+export const arrivesAt = ({ arrived_at, arrives, trip }: Arrival, ride: number) =>
+  trip && !arrived_at ? trip.at.getTime() + ride * MINUTE : arrives.getTime();
+
+// Whose number it is.
 export async function guestsWith(number: string): Promise<Arrival[]> {
-  return (await readArrivals("s.checkout > now()", [])).filter((guest) => whatsAppNumber(guest.phone) === number);
+  return (await readGuests()).filter((guest) => whatsAppNumber(guest.phone) === number);
 }
 
-export const arrivalOf = async (booking_id: string): Promise<Arrival | undefined> => (await readArrivals("s.booking_id = $2 AND s.checkout > now()", [booking_id]))[0];
+// ---- How far a guest is
 
-// ---- Being there
+export async function noteBooking(booking_id: string, db: Pick<PoolClient, "query">) {
+  await db.query("INSERT INTO arrivals (booking_id, booked_at) VALUES ($1, now())", [booking_id]);
+}
 
 export async function noteCheckIn(booking_id: string, arrived: boolean, db: Pick<PoolClient, "query">) {
   await db.query(
-    `INSERT INTO arrivals (booking_id, arrived_at) VALUES ($1, CASE WHEN $2 THEN now() END)
-     ON CONFLICT (booking_id) DO UPDATE SET arrived_at = coalesce(arrivals.arrived_at, excluded.arrived_at)`,
+    `INSERT INTO arrivals (booking_id, checked_in_at, arrived_at) VALUES ($1, now(), CASE WHEN $2 THEN now() END)
+     ON CONFLICT (booking_id) DO UPDATE SET checked_in_at = now(), arrived_at = coalesce(arrivals.arrived_at, excluded.arrived_at)`,
     [booking_id, arrived]
   );
 }
 
 // The stay begins now. But a tap that was forgotten until the next morning must not take a night off the
-// bill, so many hours after the planned arrival that time stays.
+// bill, so many hours after the guest was expected the planned time stays.
 const FORGOTTEN = 6 * HOUR;
 
 export async function arrive(booking_id: string): Promise<{ ok: boolean; reason?: string }> {
+  const [guest, { ride }] = await Promise.all([arrivalOf(booking_id), messageSettings()]);
   const answer = await withTransaction(async (db) => {
     const { rows } = await db.query("SELECT checkin, checkout, document_url FROM bookings WHERE booking_id = $1 FOR UPDATE", [booking_id]);
     const stay = rows[0];
     const now = Date.now();
     if (!stay || stay.checkout.getTime() <= now) return { ok: false, reason: "gone" };
     if (!stay.document_url) return { ok: false, reason: "no_id" };
-    if (stay.checkin.getTime() > now + 12 * HOUR) return { ok: false, reason: "another_day" }; // the booking has to be changed first
-    const at = now - stay.checkin.getTime() > FORGOTTEN ? stay.checkin : new Date(now);
-    const { rowCount } = await db.query("UPDATE arrivals SET arrived_at = $2 WHERE booking_id = $1 AND arrived_at IS NULL", [booking_id, at]);
+    const expected = [stay.checkin.getTime(), guest ? arrivesAt(guest, ride) : stay.checkin.getTime()];
+    if (Math.min(...expected) > now + 12 * HOUR) return { ok: false, reason: "another_day" }; // the booking has to be changed first
+    const at = now - Math.max(...expected) > FORGOTTEN ? stay.checkin : new Date(now);
+    const { rowCount } = await db.query("UPDATE arrivals SET arrived_at = $2 WHERE booking_id = $1 AND checked_in_at IS NOT NULL AND arrived_at IS NULL", [booking_id, at]);
     if (rowCount) await db.query("UPDATE bookings SET checkin = $2 WHERE booking_id = $1", [booking_id, at]);
     return { ok: true, first: Boolean(rowCount) };
   });
@@ -125,18 +135,20 @@ export async function arrive(booking_id: string): Promise<{ ok: boolean; reason?
 
 // Checked in from the car and not here yet.
 export async function isOnTheWay(booking_id: string, db: Pick<PoolClient, "query"> = pool): Promise<boolean> {
-  const { rowCount } = await db.query("SELECT 1 FROM arrivals WHERE booking_id = $1 AND arrived_at IS NULL", [booking_id]);
+  const { rowCount } = await db.query("SELECT 1 FROM arrivals WHERE booking_id = $1 AND checked_in_at IS NOT NULL AND arrived_at IS NULL", [booking_id]);
   return Boolean(rowCount);
 }
 
 // The ID can't be read. The guest checks in once more, with the same link.
 export async function forgetPhotos(booking_id: string) {
   const done = await withTransaction(async (db) => {
-    const { rowCount } = await db.query("DELETE FROM arrivals WHERE booking_id = $1 AND arrived_at IS NULL", [booking_id]);
+    const { rowCount } = await db.query(
+      "UPDATE arrivals SET checked_in_at = NULL, photo_refused_at = now() WHERE booking_id = $1 AND checked_in_at IS NOT NULL AND arrived_at IS NULL",
+      [booking_id]
+    );
     if (rowCount) {
       await db.query("UPDATE bookings SET document_url = NULL, document_url_back = NULL WHERE booking_id = $1", [booking_id]);
-      // Asked for before, that must not hold back the message now. And a photo from the chat was the one that can't be read.
-      await db.query("DELETE FROM messages WHERE booking_id = $1 AND kind IN ('again', 'photo')", [booking_id]);
+      await db.query("DELETE FROM messages WHERE booking_id = $1 AND kind = 'photo'", [booking_id]); // one from the chat was the one that can't be read
     }
     return rowCount;
   });

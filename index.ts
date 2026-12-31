@@ -83,8 +83,8 @@ app.use("/api/meals", caretakerOnly, caretakerMealRoutes);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
 app.use("/api/brand", brandRoutes);
-app.get("/api/whatsapp", hello);
-app.post("/api/whatsapp", hear);
+app.get("/api/whatsapp/:word?", hello);
+app.post("/api/whatsapp/:word?", hear);
 
 // app.get("/test", (req:Request, res:Response)=>{
 //     pool.query("SELECT *FROM guests").then((results:any)=>{

@@ -47,8 +47,8 @@ import { withTransaction } from "../db";
 import { upsertGuestForCheckInQuery } from "../models/cosqueries";
 import { tellStaffMealsChanged, tellStaffOrdersChanged } from "../socket";
 import { bookingChanged } from "./meals/bookings";
-import { isOnTheWay } from "./messages/arrivals";
-import { confirmBooking } from "./messages/confirmation";
+import { isOnTheWay, noteBooking } from "./messages/arrivals";
+import { emailIsKnown } from "./messages/send";
 import { priorityQueue } from "./priorityqueue";
 import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 
@@ -194,10 +194,11 @@ export function addBookingData(bookingData: {
         // The shared guests row for the email is only created or refreshed.
         await upsertGuest(booking, client);
         await addBooking(booking, client);
+        await noteBooking(booking.booking_id, client);
       });
       priorityQueue.enqueue(booking);
       tellStaffMealsChanged();
-      confirmBooking(booking.booking_id);
+      emailIsKnown(booking.booking_id);
       resolve(booking.booking_id);
     } catch (error) {
       if (!(error instanceof BookingRefused)) console.log(error);
@@ -307,7 +308,7 @@ export async function editBookingData(bookingData: {
   });
 
   if (!changedRooms) updateWelcomeEmail({ ...bookingData, booking_id: bookingData.bookingId }, previousEmail);
-  if (!sameAddress(bookingData.email, previousEmail)) confirmBooking(bookingData.bookingId);
+  if (!sameAddress(bookingData.email, previousEmail)) emailIsKnown(bookingData.bookingId);
   if (ordersMoved) tellStaffOrdersChanged();
   await bookingChanged(bookingData.bookingId);
 }

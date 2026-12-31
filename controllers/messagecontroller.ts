@@ -1,21 +1,29 @@
-// The page Arrivals in the staff app, and the messages to guests. Under /api/admin/messages.
+// The pages Arrivals and Messages in the staff app. Under /api/admin/messages.
 import pool from "../db";
+import { lookAfterApproval } from "../service/messages/approval";
 import { arrive, forgetPhotos } from "../service/messages/arrivals";
-import { setQuiet } from "../service/messages/chats";
-import { findGuest, noteMessage, prepareMessage, readArrivalsPage } from "../service/messages/plan";
+import { keepQuiet, startAgain } from "../service/messages/chats";
+import { readMessagesPage, tryText } from "../service/messages/page";
+import { findGuest, findMessage, noteMessage, prepareMessage, readArrivalsPage, refuseIfSenseless } from "../service/messages/plan";
 import { whatsAppNumber } from "../service/messages/phone";
-import { sendByItself } from "../service/messages/settings";
+import { changeSetting } from "../service/messages/settings";
 import { lookForDueMessages, sendToGuest } from "../service/messages/send";
-import { isKind } from "../service/messages/texts";
-import { isConnected } from "../service/messages/whatsapp";
+import { deleteText, kindOf, saveText, switchText } from "../service/messages/texts";
 import { BadInput } from "../service/ordering/errors";
 import { answer, text } from "./orderingcontroller";
 
 const bookingOf = (given: any) => text(given?.booking_id, "The booking");
-const kindOf = (given: any) => {
-  if (!isKind(given?.kind)) throw new BadInput("This message is not known.");
-  return given.kind;
+const onOrOff = (given: any): boolean => {
+  if (typeof given?.on !== "boolean") throw new BadInput("Please say on or off.");
+  return given.on;
 };
+// The last message of its kind that the page knew of. If there is a newer one by now, it was sent already.
+const seenOf = ({ seen }: any): string | null => {
+  if (seen === null || (typeof seen === "string" && !Number.isNaN(Date.parse(seen)))) return seen;
+  throw new BadInput("Please reload the page.");
+};
+
+// ---- Arrivals
 
 // ?day=2026-12-31, without it today.
 export const fetchArrivals = answer((req) => {
@@ -25,7 +33,22 @@ export const fetchArrivals = answer((req) => {
   return readArrivalsPage(at);
 });
 
-// The guest gets the room number. Without a connected number the page shows it, to send it by hand.
+// Without a kind the one that is next: right after a booking, after Arrived and after a trip.
+export const fetchMessage = answer((req) => prepareMessage(bookingOf(req.query), req.query.kind ? kindOf(req.query.kind) : null));
+
+// Through the connected number or by email, now.
+export const send = answer((req) => sendToGuest(bookingOf(req.body), kindOf(req.body.kind), seenOf(req.body)));
+
+// Opened in the front desk's own WhatsApp, or skipped.
+export const noteByHand = answer(async (req) => {
+  const [guest, message] = await Promise.all([findGuest(bookingOf(req.body)), findMessage(kindOf(req.body.kind))]);
+  const skipped = req.body.skipped === true;
+  if (!skipped) refuseIfSenseless(message, guest);
+  await noteMessage(guest, message, skipped ? "skipped" : "by_hand", seenOf(req.body));
+  return { ok: true };
+});
+
+// The room number goes out now, or is ready to be sent.
 export const arrived = answer(async (req) => {
   const done = await arrive(bookingOf(req.body));
   if (done.ok) lookForDueMessages();
@@ -33,9 +56,9 @@ export const arrived = answer(async (req) => {
 });
 
 export const askForPhoto = answer(async (req) => {
-  const booking_id = bookingOf(req.body);
-  await forgetPhotos(booking_id);
-  return isConnected ? sendToGuest(booking_id, "again") : { ok: true };
+  await forgetPhotos(bookingOf(req.body));
+  lookForDueMessages();
+  return { ok: true };
 });
 
 // A company's number, or none, is on the booking. The guest's own takes its place.
@@ -44,18 +67,6 @@ export const saveNumber = answer(async (req) => {
   if (!whatsAppNumber(phone)) throw new BadInput("Please check the number. One from another country needs its + in front.");
   const { rowCount } = await pool.query("UPDATE bookings SET guest_phone = $2 WHERE booking_id = $1", [bookingOf(req.body), phone]);
   if (!rowCount) throw new BadInput("This booking is not there any more. Please reload the page.");
-  return { ok: true };
-});
-
-export const fetchMessage = answer((req) => prepareMessage(bookingOf(req.query), kindOf(req.query)));
-
-// Through the connected number, now.
-export const send = answer((req) => sendToGuest(bookingOf(req.body), kindOf(req.body)));
-
-// The switch above the list: what has a time goes out without a tap.
-export const byItself = answer(async (req) => {
-  if (typeof req.body?.on !== "boolean") throw new BadInput("Please say on or off.");
-  await sendByItself(req.body.on);
   lookForDueMessages();
   return { ok: true };
 });
@@ -65,14 +76,38 @@ export const quiet = answer(async (req) => {
   const guest = await findGuest(bookingOf(req.body));
   const number = whatsAppNumber(guest.phone);
   if (!number) throw new BadInput("There is no WhatsApp number on this booking.");
-  await setQuiet(number, req.body?.quiet === true ? guest.checkout : null);
+  if (req.body.quiet === true) await keepQuiet(number, guest.checkout);
+  else await startAgain(number);
   lookForDueMessages();
   return { ok: true };
 });
 
-// Opened in the front desk's own WhatsApp, or skipped.
-export const noteByHand = answer(async (req) => {
-  const { skipped } = req.body ?? {};
-  await noteMessage(await findGuest(bookingOf(req.body)), kindOf(req.body), skipped === true ? "skipped" : "by_hand");
+// ---- Messages
+
+export const fetchTexts = answer(() => readMessagesPage());
+
+export const tryOut = answer((req) => tryText(kindOf(req.body?.kind), req.body, req.body.cases));
+
+export const save = answer(async (req) => {
+  const done = await saveText(kindOf(req.body?.kind), req.body);
+  if (done.ok) lookAfterApproval();
+  return done;
+});
+
+export const turn = answer(async (req) => {
+  await switchText(kindOf(req.body?.kind), onOrOff(req.body));
+  return { ok: true };
+});
+
+export const remove = answer(async (req) => {
+  await deleteText(kindOf(req.body?.kind));
+  return { ok: true };
+});
+
+// Our name, number and address, the rules, and whether messages go out by themselves.
+export const setting = answer(async (req) => {
+  await changeSetting(req.body?.name, req.body?.value);
+  lookAfterApproval();
+  lookForDueMessages();
   return { ok: true };
 });
