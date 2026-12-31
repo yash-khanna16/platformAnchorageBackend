@@ -136,6 +136,7 @@ export type Planned = {
   name: string;
   from: number;
   until: number;
+  due: boolean; // the clock of a computer at the front desk is often some seconds behind
   waits: boolean; // for the driver
   failed: boolean; // it did not go out, or nobody knows. Only the front desk sends it once more
   by_itself: boolean;
@@ -155,7 +156,7 @@ export function planFor(guest: Arrival, all: Message[], { ride, remind }: Pick<M
     if (Math.max(from, now) >= time.until) return [];
     const waits = needsDriver(message) && !guest.trip?.driver;
     const rank = waits ? (isPressing(guest, remind, now) ? 1 : 3) : from > now ? 4 : about(at).car ? 0 : 2;
-    return [{ kind, name, from, until: time.until, waits, failed, by_itself: message.by_itself && !failed, rank }];
+    return [{ kind, name, from, until: time.until, due: from <= now, waits, failed, by_itself: message.by_itself && !failed, rank }];
   });
   // Of two that can go out now the newer one matters more.
   return planned.sort((a, b) => a.rank - b.rank || (a.rank < 3 ? b.from - a.from : a.from - b.from)).map(({ rank, ...one }) => one);
