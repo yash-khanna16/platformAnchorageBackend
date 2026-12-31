@@ -61,12 +61,13 @@ export async function sendDueMessages(now = Date.now()): Promise<number> {
   return sent;
 }
 
-let busy = false; // a slow line must not start a second round beside the first
+// A slow line must not start a second round beside the first, and one that never ends must not stop all others.
+let since = 0;
 export async function lookForDueMessages() {
-  if (!isConnected || busy) return;
-  busy = true;
+  if (!isConnected || Date.now() - since < 10 * MINUTE) return;
+  since = Date.now();
   await sendDueMessages().catch((error) => console.error("Messages failed:", error));
-  busy = false;
+  since = 0;
 }
 
 export function startMessages() {

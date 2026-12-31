@@ -11,12 +11,13 @@ export const hello = (req: Request, res: Response) => {
 };
 
 // One after the other, in the order they come: "Yes" belongs to the photo before it. Whatever fails
-// is answered with 500, and WhatsApp tells it again a little later.
+// is answered with 500, and WhatsApp tells it again a little later. Nobody waits longer than a minute.
 let before: Promise<unknown> = Promise.resolve();
+const aMinute = () => new Promise((resolve) => setTimeout(resolve, 60 * 1000));
 
 export const hear = async (req: Request, res: Response) => {
   if (!Buffer.isBuffer(req.body) || !isFromWhatsApp(req.body, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
-  const mine = before.then(() => takeIn(JSON.parse(req.body.toString())));
+  const mine = Promise.race([before, aMinute()]).then(() => takeIn(JSON.parse(req.body.toString())));
   before = mine.catch(() => {});
   try {
     await mine;

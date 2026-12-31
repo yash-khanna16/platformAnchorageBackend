@@ -432,7 +432,7 @@ const WELCOME_EMAIL_LEAD = 2 * 60 * 60 * 1000;
 
 monitorQueue();
 
-const sameAddress = (one: string, other: string | null) => one.trim().toLowerCase() === (other ?? "").trim().toLowerCase();
+const sameAddress = (one: string | null, other: string | null) => (one ?? "").trim().toLowerCase() === (other ?? "").trim().toLowerCase();
 
 // Keeps the waiting email in step with an edited booking. Once it has gone out, an edit
 // must not send it again, unless the email address itself was filled in or corrected.

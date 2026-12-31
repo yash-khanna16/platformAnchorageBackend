@@ -57,12 +57,12 @@ async function readArrivals(which: string, values: unknown[]): Promise<Arrival[]
        (SELECT coalesce(jsonb_object_agg(kind, jsonb_build_object('state', state, 'at', at, 'details', details)), '{}')
         FROM messages WHERE booking_id = s.booking_id) AS sent
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
-       LEFT JOIN LATERAL (
+       LEFT JOIN (
          -- the stay in the old room ended at the very moment this one began (see editBookingData)
-         SELECT past.checkin FROM (SELECT checkin, checkout, guest_name FROM bookings UNION ALL SELECT checkin, checkout, guest_name FROM logs) past
-         WHERE past.checkout = s.checkin AND extract(second FROM past.checkout) <> 0 AND past.guest_name IS NOT DISTINCT FROM s.guest_name
-         LIMIT 1
-       ) before ON true
+         SELECT checkout, guest_name, min(checkin) AS checkin
+         FROM (SELECT checkin, checkout, guest_name FROM bookings UNION ALL SELECT checkin, checkout, guest_name FROM logs) past
+         WHERE extract(second FROM checkout) <> 0 GROUP BY checkout, guest_name
+       ) before ON before.checkout = s.checkin AND before.guest_name IS NOT DISTINCT FROM s.guest_name
      WHERE ${which}
      ORDER BY arrives, s.booking_id`,
     [houses.map((house) => house.trim().toLowerCase()), ...values]

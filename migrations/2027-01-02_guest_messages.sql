@@ -35,4 +35,7 @@ CREATE TABLE IF NOT EXISTS chats (
   stopped boolean NOT NULL DEFAULT false -- the guest wrote STOP
 );
 
+-- Which trip brings a guest is asked for everybody who is coming.
+CREATE INDEX IF NOT EXISTS passengers_booking_id ON passengers (booking_id);
+
 COMMIT;

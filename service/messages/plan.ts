@@ -4,7 +4,7 @@
 // ones with a time go out by themselves (see send.ts).
 import pool from "../../db";
 import { BadInput } from "../ordering/errors";
-import { Arrival, arrivalOf, arrivalsBetween, arrivalsOn, tripDetails } from "./arrivals";
+import { Arrival, arrivalOf, arrivalsBetween, arrivalsOn, Sent, tripDetails } from "./arrivals";
 import { isQuiet, readChats } from "./chats";
 import { companyNumbers, spaced, whatsAppNumber } from "./phone";
 import { messageSettings } from "./settings";
@@ -42,6 +42,9 @@ export function numberOf(guest: Arrival, companies: Set<string>): To {
   return companies.has(number) ? { problem: "company" } : { number };
 }
 
+// Still "sending" after two minutes: the server stopped at that moment, and nobody knows whether it went out.
+const becameOf = ({ state, at }: Sent) => (state === "sending" && Date.now() - new Date(at).getTime() > 2 * MINUTE ? "failed" : state);
+
 export async function readArrivalsPage(at: number) {
   const [guests, companies, { by_itself }] = await Promise.all([arrivalsOn(at), companyNumbers(), messageSettings()]);
   const chats = await readChats(guests.flatMap((guest) => whatsAppNumber(guest.phone) ?? []));
@@ -60,7 +63,7 @@ export async function readArrivalsPage(at: number) {
         trip: trip && { at: trip.at, place: trip.place, driver: trip.driver, car: trip.car, number: trip.number },
         to: numberOf(guest, companies),
         next: next && next.until > Date.now() ? next : null,
-        last: newest ? { kind: newest[0], state: newest[1].state, at: newest[1].at } : null,
+        last: newest ? { kind: newest[0], state: becameOf(newest[1]), at: newest[1].at } : null,
         quiet_until: isQuiet(chat) ? chat?.quiet_until : null,
         stopped: Boolean(chat?.stopped),
       };
@@ -103,7 +106,7 @@ export async function noteMessage(guest: Arrival, kind: Kind, state: "sending" |
       `INSERT INTO messages (booking_id, kind, state, details) SELECT id, $2, $3, $4 FROM unnest($1::text[]) AS id
        ON CONFLICT (booking_id, kind) DO UPDATE SET state = excluded.state, details = excluded.details, at = now(), wa_id = NULL
          WHERE messages.state IN ('skipped', 'by_hand', 'failed', 'no_whatsapp') OR messages.details IS DISTINCT FROM excluded.details
-           OR (messages.state = 'sending' AND messages.at < now() - interval '2 minutes') -- the server stopped at that moment
+           OR (messages.state = 'sending' AND messages.at < now() - interval '2 minutes')
        RETURNING booking_id`,
       [bookings, kind, state, details]
     );
