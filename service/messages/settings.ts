@@ -19,3 +19,11 @@ export async function messageSettings(): Promise<MessageSettings> {
   const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'messages'");
   return { ...DEFAULTS, ...rows[0]?.value };
 }
+
+export async function sendByItself(on: boolean) {
+  await pool.query(
+    `INSERT INTO settings (key, value) VALUES ('messages', jsonb_build_object('by_itself', $1::boolean))
+     ON CONFLICT (key) DO UPDATE SET value = settings.value || excluded.value, modified_at = now()`,
+    [on]
+  );
+}

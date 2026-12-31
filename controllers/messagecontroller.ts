@@ -4,6 +4,7 @@ import { arrive, forgetPhotos } from "../service/messages/arrivals";
 import { setQuiet } from "../service/messages/chats";
 import { findGuest, noteMessage, prepareMessage, readArrivalsPage } from "../service/messages/plan";
 import { whatsAppNumber } from "../service/messages/phone";
+import { sendByItself } from "../service/messages/settings";
 import { lookForDueMessages, sendToGuest } from "../service/messages/send";
 import { isKind } from "../service/messages/texts";
 import { isConnected } from "../service/messages/whatsapp";
@@ -50,6 +51,14 @@ export const fetchMessage = answer((req) => prepareMessage(bookingOf(req.query),
 
 // Through the connected number, now.
 export const send = answer((req) => sendToGuest(bookingOf(req.body), kindOf(req.body)));
+
+// The switch above the list: what has a time goes out without a tap.
+export const byItself = answer(async (req) => {
+  if (typeof req.body?.on !== "boolean") throw new BadInput("Please say on or off.");
+  await sendByItself(req.body.on);
+  lookForDueMessages();
+  return { ok: true };
+});
 
 // "Keep quiet" lasts until the guest leaves, "Start now" ends it.
 export const quiet = answer(async (req) => {

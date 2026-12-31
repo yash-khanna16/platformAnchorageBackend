@@ -65,6 +65,7 @@ export const messageRules: Record<string, Rule> = {
   "/noteByHand": logged("bookings"),
   "/send": logged("bookings"),
   "/quiet": logged("bookings"),
+  "/byItself": logged("bookings"),
 };
 
 export const mealRules: Record<string, Rule> = {
