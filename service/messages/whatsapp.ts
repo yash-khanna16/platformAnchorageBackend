@@ -57,6 +57,13 @@ const read = (body: Buffer) => {
   }
 };
 
+// Used by scripts/whatsapp-texts.js, which hands our texts in for approval.
+export async function askAbout(path: string, method: "GET" | "POST", body?: object) {
+  if (!connection) throw new Error("WhatsApp is not connected");
+  const answer = await ask(`${connection.url}/${path}`, method, body);
+  return { status: answer.status, said: read(answer.body) };
+}
+
 // `later`: it surely did not go out, and the same can go out in a minute.
 export class NotSent extends Error {
   constructor(readonly later: boolean, why: string) {
