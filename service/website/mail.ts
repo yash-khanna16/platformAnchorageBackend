@@ -4,7 +4,7 @@ import { esc, isRealEmail, stayMail } from "../ordering/mail";
 import { Booking, readById } from "./bookings";
 import { clock, count, longDay, range } from "./days";
 import { House, readHouse, whoSleeps } from "./house";
-import { button, code, facts, Fact, foot, link, p, page, title } from "./letterpaper";
+import { alarm, big, button, code, facts, Fact, foot, link, p, page, title } from "./letterpaper";
 import { Kind, sendDueEmails } from "./outbox";
 
 // "+91 8287340468" is easier to read as "82873 40468".
@@ -68,7 +68,7 @@ const LETTERS: Record<Exclude<Kind, "request">, (booking: Booking, house: House)
   booked_desk: (b, house) => ({
     to: desk(),
     subject: `New website booking: room ${numbers(b)}, ${days(b)}`,
-    html: page(forDesk(b, house)),
+    html: page((b.unchecked ? alarm("Email not checked, please call the guest.") : "") + forDesk(b, house)),
   }),
   cancelled_desk: (b, house) => ({
     to: desk(),
@@ -113,13 +113,27 @@ export async function sendEmail(kind: Kind, about: string): Promise<void> {
   const house = await readHouse();
   const booking = kind === "request" ? undefined : await readById(about);
   const letter = kind === "request" ? await requestLetter(about) : booking ? LETTERS[kind](booking, house) : null;
-  if (!letter?.to) return;
-  await stayMail.sendMail({
-    from: { name: house.sender, address: process.env.NODE_MAIL_FROM_EMAIL ?? "" },
-    to: letter.to,
-    subject: letter.subject,
-    html: letter.html,
-  });
+  if (letter?.to) await post(letter, house);
+}
+
+const post = (letter: Letter & { text?: string }, { sender }: House) =>
+  stayMail.sendMail({ from: { name: sender, address: process.env.NODE_MAIL_FROM_EMAIL ?? "" }, ...letter });
+
+// Goes out at once, because the guest waits for it. Nothing the visitor typed stands in it: it may be
+// somebody else's address.
+export async function sendCodeEmail(to: string, digits: string): Promise<void> {
+  const house = await readHouse();
+  const what = "Type it in on the website to book your room. It works for 30 minutes.";
+  const others = "Not you? Then you can ignore this email. Nothing is booked.";
+  await post(
+    {
+      to,
+      subject: `${digits} is your code to book`,
+      html: page(title("Your code") + big(digits) + p(what) + foot([others]), house),
+      text: `Your code: ${digits}\n\n${what}\n\n${others}\n\n${house.name}`,
+    },
+    house
+  );
 }
 
 export function startWebsiteEmails() {

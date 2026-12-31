@@ -8,12 +8,13 @@ import { readCompanies, removeCompany, saveCompany } from "../service/brand";
 import { BadInput } from "../service/ordering/errors";
 import { isRealEmail } from "../service/ordering/mail";
 import { book, cancelAsDesk, cancelAsGuest, findBooking, listBookings, NewBooking, openBooking } from "../service/website/bookings";
+import { checkEmail } from "../service/website/codes";
 import { addDays, arrivals, dayOf, isDay, nightsBetween, shortDay, tonight } from "../service/website/days";
 import { House, readHouse, RoomType } from "../service/website/house";
 import { visitorOf, waitFor } from "../service/website/limits";
 import { saveRequest } from "../service/website/requests";
 import { readStock, search, start } from "../service/website/rooms";
-import { readForStaff, saveSettings, switchBookings } from "../service/website/settings";
+import { readForStaff, readSettings, saveSettings, switchWebsite as switchOnOrOff } from "../service/website/settings";
 
 // ---- What is typed
 
@@ -45,7 +46,8 @@ function phoneOf(value: unknown): string {
 
 function emailOf(value: unknown): string {
   const email = text(value, "Please check the email address.", 5, 120).toLowerCase();
-  if (!isRealEmail(email)) throw new BadInput("Please check the email address.");
+  // With a comma or a bracket in it, the code would go to another address than the one we keep.
+  if (!isRealEmail(email) || /[,;:<>()[\]"\\]/.test(email)) throw new BadInput("Please check the email address.");
   return email;
 }
 
@@ -96,7 +98,14 @@ function bookingOf(body: any, house: House, now: number): NewBooking {
     email: emailOf(body.email),
     arrival: arrivalOf(body.arrival, stay.from, house),
     expect: whole(body.expect, 1, 1e8, RELOAD),
+    unchecked: false,
   };
+}
+
+function digitsOf(value: unknown): string {
+  if (!value) return "";
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) throw new BadInput("The code has 6 digits.");
+  return value;
 }
 
 const codeOf = (value: unknown) => text(value, "The code has 5 letters and digits.", 5, 10).toUpperCase();
@@ -126,6 +135,11 @@ export const siteRooms = answer(async ({ query }) => {
 export const siteBook = answer(async (req) => {
   const now = Date.now();
   const input = bookingOf(req.body, await readHouse(), now);
+  if ((await readSettings()).code) {
+    const email = await checkEmail(input, { visit: idOf(req.body.visit), typed: digitsOf(req.body.code), visitor: visitorOf(req) }, now);
+    if ("ok" in email) return email;
+    input.unchecked = email.unchecked;
+  }
   return limited("book", 10, 60, req, () => book(input, now));
 });
 
@@ -159,7 +173,7 @@ export const siteRequest = answer((req) => {
 export const fetchWebsiteBookings = answer(() => listBookings());
 export const fetchWebsiteSettings = answer(() => readForStaff());
 export const saveWebsiteSettings = answer((req) => saveSettings(req.body));
-export const switchWebsite = answer((req) => switchBookings(req.body?.open));
+export const switchWebsite = answer((req) => switchOnOrOff(req.body ?? {}));
 export const fetchCompanies = answer(() => readCompanies());
 export const changeCompany = answer((req) => saveCompany(req.body ?? {}));
 export const dropCompany = answer((req) => removeCompany(req.body?.id));

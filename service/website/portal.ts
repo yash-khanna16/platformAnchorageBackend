@@ -90,7 +90,9 @@ export async function followOnWebsite(booking_id: string, before: Stay, after: S
   for (const field of ["name", "phone", "email"] as const) {
     if (after[field] === before[field] || (field === "email" && !isRealEmail(after.email))) continue;
     await db.query(`UPDATE website_bookings SET ${field} = $2 WHERE id = $1`, [website_id, after[field]]);
-    if (field === "email") await planEmails(db, website_id, ["booked"]);
+    if (field !== "email") continue;
+    await db.query("UPDATE website_bookings SET unchecked = false WHERE id = $1", [website_id]); // now the desk knows it
+    await planEmails(db, website_id, ["booked"]);
   }
 }
 

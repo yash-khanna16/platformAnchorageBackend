@@ -111,6 +111,7 @@ export function start(stock: Stock) {
   const nights = nightsOf(first, addDays(last, limits.nights));
   return {
     open: isOpen(stock),
+    code: settings.code ?? undefined,
     house: { name, since, fullName, phone, email, address, company, website, site, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
     arrivals: arrivals(times),
     limits,
