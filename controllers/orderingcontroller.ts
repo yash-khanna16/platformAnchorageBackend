@@ -6,7 +6,8 @@
 import { NextFunction, Request, Response } from "express";
 import pool from "../db";
 import { whoEats } from "../service/meals/buffet";
-import { checkIn, namePhoto, whoIsWaiting } from "../service/ordering/checkin";
+import { openLink } from "../service/messages/link";
+import { checkIn, namePhoto, Place, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
 import { changeItem } from "../service/ordering/items";
@@ -95,21 +96,39 @@ export const waiting = answer(async (req) => {
   });
   return { ...(await whoIsWaiting(room)), eating };
 });
-export const photo = answer((req) => {
+const byRoom = (req: Request): Place => ({ room: roomOf(req) });
+const photoAt = (place: (req: Request) => Place) => answer((req) => {
   const type = text(req.body?.type, "The kind of file");
   if (!/^[a-z0-9]{2,5}$/.test(type)) throw new BadInput("This kind of file can't be used.");
-  return namePhoto(roomOf(req), text(req.body?.person, "The guest"), type);
+  return namePhoto(place(req), text(req.body?.person, "The guest"), type);
 });
+export const photo = photoAt(byRoom);
 export const checkin = answer((req) => {
   const { person, front, back, email, signIn } = req.body ?? {};
   const typed = email ? text(email, "The email").toLowerCase() : null;
   if (typed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) throw new BadInput("Enter the whole email address.");
-  return checkIn(roomOf(req), {
+  return checkIn(byRoom(req), {
     person: text(person, "The guest"),
     front: text(front, "The photo"),
     back: back ? text(back, "The photo of the back") : null,
     email: typed,
     signIn: signIn === true,
+  });
+});
+
+// ---- The personal link in a message. Before the arrival it is a check-in without the room and the email.
+
+const byLink = (req: Request): Place => ({ code: text(req.body?.code, "The link", 40) });
+export const link = answer((req) => openLink(text(req.body?.code, "The link", 40)));
+export const linkPhoto = photoAt(byLink);
+export const linkCheckin = answer((req) => {
+  const { person, front, back } = req.body ?? {};
+  return checkIn(byLink(req), {
+    person: text(person, "The guest"),
+    front: text(front, "The photo"),
+    back: back ? text(back, "The photo of the back") : null,
+    email: null,
+    signIn: false,
   });
 });
 

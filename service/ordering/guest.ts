@@ -83,7 +83,7 @@ const words = (name: string) =>
     .replace(/^\s*(mr|mrs|ms|miss|dr|capt|captain)\b\.?\s*/i, "")
     .split(/\s+/)
     .filter(Boolean)
-    .map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase());
+    .map((word) => word.toLowerCase().replace(/(^|[.'-])[a-z]/g, (start) => start.toUpperCase())); // A.K., O'Brien
 
 export const firstName = (name: string): string | null => words(name)[0] ?? null;
 
@@ -93,7 +93,7 @@ const shortName = (name: string) => {
 };
 
 type Named = { booking_id: string; name: string };
-const fullName = (guest: Named) => words(guest.name).join(" ");
+export const fullName = (guest: { name: string }) => words(guest.name).join(" ");
 
 // "Ravi K.", and in full where two would look the same.
 export function shortNames(guests: Named[]): string[] {

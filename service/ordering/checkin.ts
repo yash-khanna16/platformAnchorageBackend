@@ -2,12 +2,17 @@
 //
 // Anybody can type a room number, so it shows only who still has to check in there: a short
 // name, the rank and a partly hidden email. Each of them can check in once.
+//
+// Or on the way to us, behind the guest's personal link. Then the booking keeps its planned arrival
+// until the front desk says that the guest is there (see service/messages/arrivals.ts).
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
 import { tellStaffMealsChanged } from "../../socket";
 import { upsertGuestForCheckInQuery } from "../../models/cosqueries";
 import { guestName, guestRank } from "../../models/guestDetailsSql";
+import { noteCheckIn } from "../messages/arrivals";
+import { behindLink } from "../messages/link";
 import { BadInput } from "./errors";
 import { planCheckInEmail } from "./followups";
 import { oncePerPerson, personKey, shortNames, tokenFor } from "./guest";
@@ -21,21 +26,29 @@ type Guest = { booking_id: string; name: string; rank: string; email: string; do
 type Refused = { ok: false; reason: "gone" };
 const GONE: Refused = { ok: false, reason: "gone" };
 
-// Everybody whose stay is on, or begins in the next six hours. Locked in an order that never
-// changes, so that people who finish at the same moment wait for each other and don't fail.
-async function guestsIn(room: string, db: Pick<PoolClient, "query"> = pool, lock = false): Promise<Guest[]> {
+// The room somebody typed, or the code of a personal link.
+export type Place = { room: string } | { code: string };
+
+// In a room everybody whose stay is on, or begins in the next six hours. Behind a link the guest it
+// belongs to and who comes along. Locked in an order that never changes, so that people who finish at
+// the same moment wait for each other and don't fail.
+async function guestsAt(place: Place, db: Pick<PoolClient, "query"> = pool, lock = false): Promise<Guest[]> {
+  const [which, value] =
+    "room" in place
+      ? ["trim(s.room) = $1 AND s.checkin <= now() + interval '6 hours'", place.room.trim()]
+      : ["s.booking_id = ANY($1)", (await behindLink(place.code, db)).filter((guest) => !guest.arrived).map((guest) => guest.booking_id)];
   const { rows } = await db.query(
     `SELECT s.booking_id, coalesce(${guestName("s", "g")}, '') AS name, coalesce(${guestRank("s", "g")}, '') AS rank,
        coalesce(s.guest_email, '') AS email, s.document_url
      FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email
-     WHERE trim(s.room) = $1 AND s.checkout > now() AND s.checkin <= now() + interval '6 hours'
+     WHERE ${which} AND s.checkout > now()
      ORDER BY ${lock ? "s.booking_id FOR UPDATE OF s" : "s.checkin, s.booking_id"}`,
-    [room.trim()]
+    [value]
   );
   return rows;
 }
 
-const waitingIn = async (room: string) => oncePerPerson((await guestsIn(room)).filter((guest) => !guest.document_url));
+const waitingAt = async (place: Place) => oncePerPerson((await guestsAt(place)).filter((guest) => !guest.document_url));
 
 // "ra•••@example.com"
 function partlyHidden(email: string): string {
@@ -44,7 +57,7 @@ function partlyHidden(email: string): string {
 }
 
 export async function whoIsWaiting(room: string) {
-  const guests = await waitingIn(room);
+  const guests = await waitingAt({ room });
   const names = shortNames(guests);
   return {
     people: guests.map((guest, index) => ({
@@ -58,8 +71,8 @@ export async function whoIsWaiting(room: string) {
 
 // Gives a photo its name in the storage. It is written down here before the file is saved, so
 // that every file is found again when it has to be deleted.
-export async function namePhoto(room: string, person: string, type: string): Promise<{ ok: true; name: string } | Refused> {
-  const guest = (await waitingIn(room)).find((one) => personKey(one) === person);
+export async function namePhoto(place: Place, person: string, type: string): Promise<{ ok: true; name: string } | Refused> {
+  const guest = (await waitingAt(place)).find((one) => personKey(one) === person);
   if (!guest) return GONE;
   const name = `checkin/${randomUUID()}.${type}`;
   await pool.query("INSERT INTO checkin_photos (name, booking_id) VALUES ($1, $2)", [name, guest.booking_id]);
@@ -74,9 +87,10 @@ type CheckIn = {
   signIn: boolean; // on the guest's own phone, so that the first order asks nothing
 };
 
-export async function checkIn(room: string, { person, front, back, email, signIn }: CheckIn): Promise<{ ok: true; token?: string } | Refused> {
+export async function checkIn(place: Place, { person, front, back, email, signIn }: CheckIn): Promise<{ ok: true; token?: string } | Refused> {
+  const arrived = "room" in place;
   const done = await withTransaction(async (db) => {
-    const guest = (await guestsIn(room, db, true)).find((one) => personKey(one) === person);
+    const guest = (await guestsAt(place, db, true)).find((one) => personKey(one) === person);
     if (!guest) return null;
 
     const photos = back ? [front, back] : [front];
@@ -85,20 +99,21 @@ export async function checkIn(room: string, { person, front, back, email, signIn
 
     // The same photos once more: the first answer got lost on the way to the phone.
     if (guest.document_url) return guest.document_url === addressOf(front) ? { guest, first: false } : null;
-    if (!email && !isRealEmail(guest.email)) throw new BadInput("The email is missing.");
+    if (arrived && !email && !isRealEmail(guest.email)) throw new BadInput("The email is missing.");
 
     await db.query(
-      `UPDATE bookings SET document_url = $2, document_url_back = $3, guest_email = coalesce($4, guest_email), checkin = now()
+      `UPDATE bookings SET document_url = $2, document_url_back = $3, guest_email = coalesce($4, guest_email), checkin = CASE WHEN $5 THEN now() ELSE checkin END
        WHERE booking_id = $1`,
-      [guest.booking_id, addressOf(front), back && addressOf(back), email]
+      [guest.booking_id, addressOf(front), back && addressOf(back), email, arrived]
     );
+    await noteCheckIn(guest.booking_id, arrived, db);
     if (email) await db.query(upsertGuestForCheckInQuery, [email, guest.email, guest.booking_id]);
     return { guest, first: true };
   });
   if (!done) return GONE;
 
   const { guest, first } = done;
-  if (first) planCheckInEmail(guest.booking_id);
+  if (first && arrived) planCheckInEmail(guest.booking_id);
   tellStaffMealsChanged(); // the meal list says when somebody arrived
   return signIn ? { ok: true, token: tokenFor(guest) } : { ok: true };
 }

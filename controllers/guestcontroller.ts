@@ -105,8 +105,8 @@ export const addBooking = (req: Request, res: Response): void => {
   const { bookingData } = req.body;
   try {
     addBookingData(bookingData)
-      .then((results) => {
-        res.status(200).send({ message: results });
+      .then((booking_id) => {
+        res.status(200).send({ message: "Booking added suceessfull", booking_id });
       })
       .catch((error) => {
         if (error instanceof BookingRefused) {

@@ -4,11 +4,14 @@ const cookieParser = require("cookie-parser");
 import cors from "cors";
 import guestRoutes from "./routes/guestroutes";
 import { loginAdmin } from "./controllers/staffcontroller";
+import { hear, hello } from "./controllers/whatsappcontroller";
+import { startMessages } from "./service/messages/send";
 import { restoreWelcomeEmails } from "./service/guestservice";
-import { gate, guestRules, mealRules, orderRules, reportRules, tripRules } from "./service/staff/access";
+import { gate, guestRules, mealRules, messageRules, orderRules, reportRules, tripRules } from "./service/staff/access";
 import { signedIn } from "./service/staff/login";
 import { caretakerOnly } from "./service/staff/caretakers";
 import analyticsroutes from "./routes/analyticroutes";
+import messageRoutes from "./routes/messageroutes";
 import movementroutes from "./routes/movementroutes";
 import cosAdminRoutes from "./routes/cosAdminRoutes";
 import cosroutes from "./routes/cosroutes";
@@ -38,6 +41,7 @@ process.on("unhandledRejection", (reason) => {
 const app = express();
 const port = 8000;
 
+app.use("/api/whatsapp", express.raw({ type: "application/json", limit: "5mb" })); // signed as it comes, so it is read later
 app.use(express.json());
 app.use(cors());
 app.use(bodyParser.json());
@@ -57,6 +61,7 @@ if (!process.env.TRIAL) {
   startTeaTimeEmails();
   startThankYouEmails();
   startSorryEmails();
+  startMessages();
 }
 // app.get("/abc",async function(req:Request,res:Response){
 //     const {password}=req.body;
@@ -70,6 +75,7 @@ app.get("/loginAdmin", loginAdmin);
 app.use("/api/staff", staffRoutes);
 app.use("/api/admin/cos", signedIn, gate(orderRules), cosAdminRoutes);
 app.use("/api/admin/meals", signedIn, gate(mealRules), deskMealRoutes);
+app.use("/api/admin/messages", signedIn, gate(messageRules), messageRoutes);
 app.use("/api/admin", signedIn, gate(guestRules), guestRoutes);
 app.use("/api/analytics", signedIn, gate(reportRules), analyticsroutes);
 app.use("/api/movement", signedIn, gate(tripRules), movementroutes);
@@ -77,6 +83,8 @@ app.use("/api/meals", caretakerOnly, caretakerMealRoutes);
 app.use("/api/cos", cosroutes);
 app.use("/api/ordering", orderingroutes);
 app.use("/api/brand", brandRoutes);
+app.get("/api/whatsapp", hello);
+app.post("/api/whatsapp", hear);
 
 // app.get("/test", (req:Request, res:Response)=>{
 //     pool.query("SELECT *FROM guests").then((results:any)=>{

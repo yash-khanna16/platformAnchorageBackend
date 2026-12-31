@@ -56,6 +56,17 @@ export const guestRules: Record<string, Rule> = {
   "/editEmailTempalate": logged("menu"),
 };
 
+export const messageRules: Record<string, Rule> = {
+  "/fetchArrivals": quiet("bookings"),
+  "/arrived": logged("bookings"),
+  "/askForPhoto": logged("bookings"),
+  "/saveNumber": logged("bookings"),
+  "/fetchMessage": quiet("bookings"),
+  "/noteByHand": logged("bookings"),
+  "/send": logged("bookings"),
+  "/quiet": logged("bookings"),
+};
+
 export const mealRules: Record<string, Rule> = {
   "/fetchDay": quiet("meals"),
   "/fetchNews": quiet("meals"),

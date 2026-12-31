@@ -44,8 +44,11 @@ import dotenv from "dotenv";
 import nodemailer from "nodemailer";
 import { v4 as uuidv4 } from "uuid";
 import { withTransaction } from "../db";
+import { upsertGuestForCheckInQuery } from "../models/cosqueries";
 import { tellStaffMealsChanged, tellStaffOrdersChanged } from "../socket";
 import { bookingChanged } from "./meals/bookings";
+import { isOnTheWay } from "./messages/arrivals";
+import { confirmBooking } from "./messages/confirmation";
 import { priorityQueue } from "./priorityqueue";
 import { fillWelcomeText, isRealEmail, sender } from "./ordering/mail";
 
@@ -194,7 +197,8 @@ export function addBookingData(bookingData: {
       });
       priorityQueue.enqueue(booking);
       tellStaffMealsChanged();
-      resolve("Booking added suceessfull");
+      confirmBooking(booking.booking_id);
+      resolve(booking.booking_id);
     } catch (error) {
       if (!(error instanceof BookingRefused)) console.log(error);
       reject(error);
@@ -278,6 +282,8 @@ export async function editBookingData(bookingData: {
     previousEmail = stored.guest_email;
     const newRoom = bookingData.room !== stored.room;
     changedRooms = newRoom && stored.checkin <= now && bookingData.checkin <= now && bookingData.checkout > now;
+    // A guest who is late and still on the way has not been in the old room.
+    if (changedRooms && (await isOnTheWay(bookingData.bookingId, client))) changedRooms = false;
 
     await lockRoom(bookingData.room, client);
     const stay = { room: bookingData.room, checkin: changedRooms ? now : bookingData.checkin, checkout: bookingData.checkout };
@@ -301,6 +307,7 @@ export async function editBookingData(bookingData: {
   });
 
   if (!changedRooms) updateWelcomeEmail({ ...bookingData, booking_id: bookingData.bookingId }, previousEmail);
+  if (!sameAddress(bookingData.email, previousEmail)) confirmBooking(bookingData.bookingId);
   if (ordersMoved) tellStaffOrdersChanged();
   await bookingChanged(bookingData.bookingId);
 }
@@ -425,15 +432,29 @@ const WELCOME_EMAIL_LEAD = 2 * 60 * 60 * 1000;
 
 monitorQueue();
 
+const sameAddress = (one: string, other: string | null) => one.trim().toLowerCase() === (other ?? "").trim().toLowerCase();
+
 // Keeps the waiting email in step with an edited booking. Once it has gone out, an edit
 // must not send it again, unless the email address itself was filled in or corrected.
 function updateWelcomeEmail(booking: BookingData, previousEmail: string | null) {
   const wasWaiting = priorityQueue.removeById(booking.booking_id) !== undefined;
   const notDueYet = booking.checkin.getTime() > Date.now() + WELCOME_EMAIL_LEAD;
-  const newAddress = booking.email.trim().toLowerCase() !== (previousEmail ?? "").trim().toLowerCase();
-  if (wasWaiting || notDueYet || newAddress) {
+  if (wasWaiting || notDueYet || !sameAddress(booking.email, previousEmail)) {
     priorityQueue.enqueue(booking);
   }
+}
+
+// A guest sent the address in WhatsApp. Everything goes on as if the front desk had typed it in.
+export async function saveGuestEmail(booking_id: string, email: string) {
+  const previousEmail = await withTransaction(async (client) => {
+    const stored = (await lockBooking(booking_id, client)).rows[0];
+    if (!stored) return email;
+    await client.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [booking_id, email]);
+    await client.query(upsertGuestForCheckInQuery, [email, stored.guest_email, booking_id]);
+    return stored.guest_email;
+  });
+  const booking = (await fetchBookingsFrom(new Date())).find((one: BookingData) => one.booking_id === booking_id);
+  if (booking) updateWelcomeEmail(booking, previousEmail);
 }
 
 // The waiting emails are only kept in memory, so they are read from the bookings again

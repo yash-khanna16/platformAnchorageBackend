@@ -216,6 +216,36 @@ export async function sendSorryEmail(to: string, name: string, order_id: string 
   });
 }
 
+type Booked = { name: string; from: number; to: number; house: string; number: string; address: string; map: string };
+export async function sendConfirmationEmail(email: string, { name, from, to, house, number, address, map }: Booked) {
+  const when = (at: number) => `${inIndia(at, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}, ${time(at)}`;
+  const row = (what: string, html: string) =>
+    `<tr><td width="96" valign="top" style="padding:11px 0;border-bottom:1px solid #E5E7EB;font-size:15px;line-height:23px;color:#4B5563">${what}</td><td valign="top" style="padding:11px 0;border-bottom:1px solid #E5E7EB;font-size:15px;line-height:23px;font-weight:bold">${html}</td></tr>`;
+  await stayMail.sendMail({
+    from: sender(process.env.NODE_MAIL_FROM_EMAIL),
+    to: email,
+    subject: "Your booking at Anchorage, Delhi",
+    html: page(
+      p(`Dear ${esc(name)},`) +
+        p(`Your booking at ${esc(house)} is confirmed.`) +
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-top:1px solid #E5E7EB">${row("Check-in", when(from))}${row("Check-out", when(to))}${
+          address ? row("Address", map ? link(map, esc(address)) : esc(address)) : ""
+        }</table>` +
+        p(`For any assistance, please contact us on ${esc(number)} (24/7).`) +
+        p("Regards,<br>Team Anchorage")
+    ),
+  });
+}
+
+// A message for a guest whose number is not on WhatsApp, word for word. *This* is bold there.
+export async function sendAsEmail(email: string, { subject, text, button: below }: { subject: string; text: string; button: { words: string; link: string } | null }) {
+  const paragraphs = esc(text)
+    .split("\n\n")
+    .map((paragraph) => p(paragraph.replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/\n/g, "<br>")));
+  if (below) paragraphs.splice(-1, 0, button(tagged(new URL(below.link).pathname, {}, "arrival_email"), below.words)); // above the regards
+  await stayMail.sendMail({ from: sender(process.env.NODE_MAIL_FROM_EMAIL), to: email, subject, html: page(paragraphs.join("")) });
+}
+
 // The welcome text is kept on the Emails page. Staff put these words where they belong.
 export function fillWelcomeText(content: string, booking: { name: string; booking_id: string; room: string }): string {
   return content
