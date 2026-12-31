@@ -1,5 +1,6 @@
 import { Router } from "express";
 import * as controller from "../controllers/websitecontroller";
+import { inOrder } from "../service/inOrder";
 import { askOwnPassword } from "../service/staff/login";
 
 // For everybody, under /api/site.
@@ -14,6 +15,7 @@ siteRoutes.post("/request", controller.siteRequest);
 
 // For the desk, under /api/admin/website.
 export const websiteAdminRoutes = Router();
+websiteAdminRoutes.use(inOrder);
 websiteAdminRoutes.get("/fetchWebsiteBookings", controller.fetchWebsiteBookings);
 websiteAdminRoutes.get("/fetchWebsiteSettings", controller.fetchWebsiteSettings);
 websiteAdminRoutes.post("/saveWebsiteSettings", controller.saveWebsiteSettings);

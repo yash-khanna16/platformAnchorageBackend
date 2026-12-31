@@ -138,7 +138,8 @@ export async function readForStaff(now = Date.now()): Promise<ForStaff> {
   };
 }
 
-// Pages stay open for hours. One that was opened before somebody else's change can't undo it.
+// Pages stay open for hours. One that was opened before somebody else's change can't undo it. The same
+// once more is fine: on a bad line it comes twice, or the answer got lost.
 export async function saveSettings(value: any): Promise<ForStaff> {
   const settings = checkSettings(value, (await readHouse()).types);
   const chosen = Object.values(settings.types).flatMap(({ rooms }) => rooms);
@@ -149,7 +150,7 @@ export async function saveSettings(value: any): Promise<ForStaff> {
   const { rowCount } = await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object('open', settings.value->'open'), modified_at = now()
-     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}')`,
+     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}') OR settings.value - 'open' = EXCLUDED.value - 'open'`,
     [KEY, JSON.stringify({ open: false, ...settings }), value.saved ?? ""]
   );
   if (rowCount === 0) throw new BadInput("Somebody else changed this meanwhile. Please reload the page.");

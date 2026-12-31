@@ -49,6 +49,7 @@ INSERT INTO settings (key, value) VALUES ('house', '{
       "Check-in from {checkIn}, check-out until {checkOut}.",
       "Every guest shows a photo ID: Aadhaar, passport or driving licence.",
       "The guest who books is at least 18.",
+      "Unmarried couples are welcome.",
       "No alcohol and no pets. Smoking only outdoors."
     ],
     "software": true

@@ -8,6 +8,7 @@ import { readTreat, Treat } from "./menu";
 import { readClock, span, startOfDay } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { priorityQueue } from "../priorityqueue";
+import { neverCame } from "../website/portal";
 
 const MINUTE = 60 * 1000;
 const CHECK_IN_EMAIL_DELAY = 35 * MINUTE;
@@ -108,6 +109,7 @@ export async function guestsAtTeaTime(at = Date.now()): Promise<{ stay: Stay; tr
      FROM stays s
      WHERE s.checkin < now() - interval '1 hour' AND s.checkout > now() + interval '1 hour'
        AND ${OWN_ADDRESS}
+       AND NOT ${neverCame("s.booking_id")}
        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.booking_id = s.booking_id)
        AND NOT EXISTS (
          SELECT 1 FROM stays other JOIN settings sent ON sent.key = 'tea_time_email:' || other.booking_id WHERE other.email = s.email
@@ -175,6 +177,7 @@ export async function thankGuestsWhoLeft(): Promise<number> {
        FROM stays s
        WHERE s.checkout > greatest($1::timestamptz, now() - interval '1 day') AND s.checkout <= now() - interval '2 hours'
          AND ${OWN_ADDRESS}
+         AND NOT ${neverCame("s.booking_id")}
          -- a room change closes one booking and opens the next; that guest has not left
          AND NOT EXISTS (
            SELECT 1 FROM stays next

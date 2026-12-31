@@ -50,6 +50,15 @@ export async function websiteCodeOf(booking_id: string, db: Db): Promise<string 
   return rows[0]?.code ?? null;
 }
 
+// In SQL, for emails that speak of the stay: website guests who didn't come give no word, and the desk
+// leaves the booking as it is. With one ID photo in any of their rooms they are here.
+export const neverCame = (booking_id: string) => `EXISTS (
+  SELECT 1 FROM website_rooms mine WHERE mine.booking_id = ${booking_id} AND NOT EXISTS (
+    SELECT 1 FROM website_rooms every LEFT JOIN bookings b USING (booking_id) LEFT JOIN logs l USING (booking_id)
+    WHERE every.website_id = mine.website_id AND coalesce(b.document_url, l.document_url) IS NOT NULL
+  )
+)`;
+
 // For the audit log.
 export async function guestOfCode(code: string): Promise<{ name?: string; phone?: string }> {
   const { rows } = await pool.query("SELECT name, phone FROM website_bookings WHERE code = upper(trim($1))", [code]);
