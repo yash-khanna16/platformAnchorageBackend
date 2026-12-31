@@ -1,3 +1,5 @@
+import type { Service } from "../service/ordering/services";
+
 export type itemDetailsType = {
   item_id: string;
   name: string;
@@ -10,6 +12,7 @@ export type itemDetailsType = {
   available: boolean
   base_price: number,
   sequence: number,
+  service?: Service | null, // what a guest is asked, only for a service
 };
 
 export type orderType = {
@@ -55,6 +58,7 @@ export type OrderDetails = {
     time_to_prepare: number;
     icon: string | null;
     many: boolean; // the guest said how many
+    needs_time: boolean; // the guest has to say when
   }>;
 };
 

@@ -337,7 +337,9 @@ export async function sendRefusedEmail(rows: any[], reason: string) {
         p(`The front desk can't do this${when ? "" : " now"}: <b>${esc(what)}</b>${when ? `, ${when}` : ""}.`) +
         (reason ? p(`“${esc(reason)}”`) : "") +
         (total > 0 ? p("There is <b>nothing to pay</b>.") : "") +
-        button(tagged("/services", { room }, "request_email"), when ? "Pick another time" : "See the services") +
+        (when && rows.length === 1
+          ? button(tagged("/services", { room, ask: rows[0].item_id }, "request_email"), "Pick another time")
+          : button(tagged("/services", { room }, "request_email"), "See the services")) +
         p(`For any question, ${askTheDesk}`) +
         p("Team Anchorage")
     ),

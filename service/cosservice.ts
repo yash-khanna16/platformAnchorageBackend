@@ -601,6 +601,7 @@ function convertOrders(results: any) {
       item_id, name, description, price, qty, type, category, available, time_to_prepare,
       icon: service?.icon ?? null,
       many: service?.many ?? false,
+      needs_time: !!service?.time && !service.now,
     };
 
     if (!acc[order_id]) {

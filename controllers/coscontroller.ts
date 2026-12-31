@@ -1,4 +1,5 @@
 import { BadInput } from "../service/ordering/errors";
+import { checkService } from "../service/ordering/services";
 import { Request, Response } from "express";
 import {
   addOrderService,
@@ -21,6 +22,7 @@ import {
   updateCheckinGuestService,
   fetchBookingDataForRoomService
 } from "../service/cosservice";
+import { isService } from "../constants";
 import { OrderRefused } from "../service/orderflow";
 import { checkInView } from "../service/guestview";
 import { adminCoupon, Coupon, FreeItem, itemDetailsType, OrderDetails, orderType } from "../types/cos";
@@ -39,10 +41,12 @@ export const fetchAllItems = async (req: Request, res: Response) => {
 export const putItem = async (req: Request, res: Response) => {
   try {
     const itemDetails: itemDetailsType = req.body.itemDetails;
+    itemDetails.service = isService(itemDetails) && itemDetails.service ? checkService(itemDetails.service) : null;
     console.log(itemDetails)
     const result = await putItemService(itemDetails);
     res.status(200).send(result);
   } catch (error) {
+    if (error instanceof BadInput) return res.status(400).send({ message: error.message });
     res.status(500).send({ message: "Something went wrong, please try again!" });
   }
 };
@@ -172,7 +176,10 @@ export const updateCategory = async (req: Request, res: Response) => {
     const originalCategory = req.body.originalCategory as string;
     const newCategory = req.body.newCategory as string;
     const categories = req.body.categories;
-    console.log("hello");
+    // By its name the category of the services is told apart from food.
+    if (isService({ category: originalCategory }) !== isService({ category: newCategory })) {
+      return res.status(400).send({ message: "The services can't get another name." });
+    }
     const result = await updateCategoryService(originalCategory, newCategory, categories);
     res.status(200).send(result);
   } catch (error) {

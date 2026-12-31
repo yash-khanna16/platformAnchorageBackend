@@ -71,7 +71,7 @@ export async function fetchAllItemsModel() {
 
 export async function putItemModel(itemDetails: itemDetailsType) {
   try {
-    const putItemQuery = `INSERT INTO items (item_id,name,description, price, type, category_id, available, time_to_prepare, base_price) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9);`
+    const putItemQuery = `INSERT INTO items (item_id,name,description, price, type, category_id, available, time_to_prepare, base_price, service) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);`
     await pool.query(putItemQuery, [
       itemDetails.item_id,
       itemDetails.name,
@@ -81,7 +81,8 @@ export async function putItemModel(itemDetails: itemDetailsType) {
       itemDetails.category_id,
       true,
       itemDetails.time_to_prepare,
-      itemDetails.base_price
+      itemDetails.base_price,
+      itemDetails.service ? JSON.stringify(itemDetails.service) : null
     ]);
     return { message: "Item inserted successfully!" };
   } catch (error) {
