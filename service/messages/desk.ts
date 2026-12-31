@@ -35,6 +35,7 @@ export async function readArrivalsPage(at: number, now = Date.now()) {
   const left = await whoLeftAndGets(all, day, day + DAY, now);
   const chats = await chatsWith([...guests, ...left]);
   const names = new Map(all.map(({ kind, name }) => [kind, name]));
+  const sendsEmail = all.some(({ at, on }) => at === "email_known" && on);
 
   const shown = (guest: Arrival) => {
     const { booking_id, name, company, room, checkout, front, back, arrived_at } = guest;
@@ -54,7 +55,7 @@ export async function readArrivalsPage(at: number, now = Date.now()) {
       back,
       arrived_at,
       trip: shownTrip(guest.trip),
-      has_email: isRealEmail(guest.email),
+      has_email: isRealEmail(guest.email) || !sendsEmail, // without the booking confirmation nobody misses it
       to: numberOf(guest, companies),
       next: next && { ...next, tap: needsTap(next, all, settings, now) },
       last: newest ? { kind: newest[0], name: names.get(newest[0]), state: stateOf(newest[1]), at: newest[1].at } : null,

@@ -135,9 +135,9 @@ export const ORIGINALS: Record<string, Text> = {
     text:
       HELLO +
       "Greetings from {house}.\n\n" +
-      "We will be coordinating your accommodation and transportation during your stay in Delhi from {arrival day} to {check-out day}.\n\n" +
+      "We will be coordinating your accommodation and transportation during your stay in Delhi.\n\n" +
       "For any assistance, please contact us on {number} (24/7).\n\n" +
-      "{only without email ID} *Kindly share your email ID for booking confirmation.*\n\n" +
+      "Your booking is confirmed.\n*Check-in:* {arrival day}, {arrival time}\n*Check-out:* {check-out day}, {check-out time}\n\n" +
       "Driver details for your airport pick-up will be shared closer to your arrival." +
       REGARDS,
   }),
@@ -201,7 +201,7 @@ export const ORIGINALS: Record<string, Text> = {
   thanks: message({
     name: "Email ID received",
     at: "email_sent",
-    text: "Thank you, {name}. Your booking confirmation is on its way to {email ID}.\n\nIf this is not right, kindly send us the correct email ID.",
+    text: "Thank you, {name}. We have noted your email ID {email ID}.\n\nIf this is not right, kindly send us the correct one.",
   }),
   photo: message({
     name: "Photo received",
