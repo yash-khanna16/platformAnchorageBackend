@@ -6,7 +6,7 @@
 import { NextFunction, Request, Response } from "express";
 import pool from "../db";
 import { whoEats } from "../service/meals/buffet";
-import { openLink } from "../service/messages/link";
+import { openLink, stayToRate } from "../service/messages/link";
 import { checkIn, namePhoto, Place, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
@@ -118,8 +118,10 @@ export const checkin = answer((req) => {
 
 // ---- The personal link in a message. Before the arrival it is a check-in without the room and the email.
 
-const byLink = (req: Request): Place => ({ code: text(req.body?.code, "The link", 40) });
-export const link = answer((req) => openLink(text(req.body?.code, "The link", 40)));
+const codeIn = (req: Request) => text(req.body?.code, "The link", 40);
+const byLink = (req: Request): Place => ({ code: codeIn(req) });
+export const link = answer((req) => openLink(codeIn(req)));
+export const linkFeedback = answer((req) => stayToRate(codeIn(req)));
 export const linkPhoto = photoAt(byLink);
 export const linkCheckin = answer((req) => {
   const { person, front, back } = req.body ?? {};

@@ -45,6 +45,15 @@ export async function behindLink(code: string, db: Pick<PoolClient, "query"> = p
   return oncePerPerson([own, ...withThem]);
 }
 
+// For the button "Rate your stay". It goes out after the check-out, when everything else behind the link has ended.
+export async function stayToRate(code: string) {
+  const { rows }: { rows: { booking_id: string }[] } = await pool.query(
+    "SELECT booking_id FROM bookings WHERE checkin < now() UNION ALL SELECT booking_id FROM logs WHERE checkout > now() - interval '1 year'"
+  );
+  const stay = rows.find(({ booking_id }) => codeOf(booking_id) === code);
+  return stay ? { ok: true, booking_id: stay.booking_id } : { ok: false, reason: "gone" };
+}
+
 export async function openLink(code: string) {
   const people = await behindLink(code);
   const own = people[0];
