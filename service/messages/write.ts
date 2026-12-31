@@ -33,7 +33,7 @@ export const nightsOf = ({ arrives, checkout }: Pick<Arrival, "arrives" | "check
 
 // What the fill-ins say about a guest. Empty: not known.
 function knownAbout(guest: Arrival, house: House, now: number): Record<FillIn, string> {
-  const [arrives, checkout] = [guest.arrives.getTime(), guest.checkout.getTime()];
+  const [arrives, checkout] = [guest.due.getTime(), guest.checkout.getTime()]; // as booked, also when the guest comes later
   const trip = guest.trip && saidAbout(guest.trip);
   const pickUp = guest.trip?.at.getTime() ?? 0;
   return {
