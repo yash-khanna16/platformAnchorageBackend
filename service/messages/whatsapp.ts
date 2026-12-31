@@ -42,7 +42,7 @@ function ask(url: string, method: Method, body?: object): Promise<{ status: numb
       url,
       { method, headers: { Authorization: `Bearer ${connection?.token}`, ...(body && { "Content-Type": "application/json" }) } },
       (response) => {
-        const parts: Buffer[] = [];
+        const parts: Uint8Array[] = [];
         response.on("data", (part) => parts.push(part));
         response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts) }));
         response.on("error", reject);
@@ -160,14 +160,14 @@ export async function fetchPicture(id: string): Promise<{ file: Buffer; type: st
 // ---- What comes in
 
 const same = (given: unknown, right: string) => {
-  const [a, b] = [Buffer.from(String(given ?? "")), Buffer.from(right)];
+  const [a, b] = [String(given ?? ""), right].map((text) => new TextEncoder().encode(text));
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
 // Asked once, when the number is connected.
 export const isOurWord = (word: unknown) => connection !== null && same(word, connection.word);
 
-export function isFromWhatsApp(body: Buffer, word: unknown, signature: unknown): boolean {
+export function isFromWhatsApp(body: string, word: unknown, signature: unknown): boolean {
   if (!connection) return false;
   if (!connection.secret) return isOurWord(word);
   return same(signature, `sha256=${createHmac("sha256", connection.secret).update(body).digest("hex")}`);

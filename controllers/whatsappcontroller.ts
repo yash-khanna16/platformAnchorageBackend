@@ -16,8 +16,9 @@ let before: Promise<unknown> = Promise.resolve();
 const aMinute = () => new Promise((resolve) => setTimeout(resolve, 60 * 1000));
 
 export const hear = async (req: Request, res: Response) => {
-  if (!Buffer.isBuffer(req.body) || !isFromWhatsApp(req.body, req.params.word, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
-  const mine = Promise.race([before, aMinute()]).then(() => takeIn(JSON.parse(req.body.toString())));
+  const body = Buffer.isBuffer(req.body) ? req.body.toString() : null;
+  if (body === null || !isFromWhatsApp(body, req.params.word, req.headers["x-hub-signature-256"])) return res.sendStatus(403);
+  const mine = Promise.race([before, aMinute()]).then(() => takeIn(JSON.parse(body)));
   before = mine.catch(() => {});
   try {
     await mine;
