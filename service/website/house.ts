@@ -25,6 +25,7 @@ export type Site = {
   meals?: Photo & { title: string; times: [meal: string, time: string][] };
   where?: Photo & { near: [place: string, distance: string][]; map: string };
   companies?: Photo;
+  cars?: string; // in one sentence, where the cars go
   numbers?: [what: string, number: string][]; // next to the year it began, such as "Stays in 2026"
   rules: string[]; // {checkIn} and {checkOut} stand for the times
   software?: boolean; // only the maker of this software has a page about it
