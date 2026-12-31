@@ -278,7 +278,7 @@ export async function editBookingData(bookingData: {
       const left = (await fetchBookingByBookingId(bookingData.bookingId)).rows.length > 0;
       throw new BookingRefused(
         left
-          ? "This stay is over and is now in Check Logs. Please make a new booking."
+          ? "This stay is over. Please make a new booking."
           : "This booking is not there any more. Please reload the page."
       );
     }

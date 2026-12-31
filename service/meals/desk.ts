@@ -118,6 +118,8 @@ export const setCame = (day: string, meal: Meal, booking_id: string, came: boole
 // How long before a meal the kitchen should know. Breakfast is told the evening before.
 const HOUR = 60 * MINUTE;
 const REMIND: Record<Meal, number> = { breakfast: 10 * HOUR, lunch: HOUR, dinner: HOUR };
+// It reminds only a desk that uses the list: the kitchen was informed here in the last week.
+const IN_USE = 7 * DAY;
 
 // Guests at the buffet who ask to be added, and a reminder if the kitchen doesn't know the list yet.
 export async function readNews(at = Date.now()) {
@@ -139,6 +141,8 @@ export async function readNews(at = Date.now()) {
 }
 
 async function reminderAt(at: number, listOf: (day: string) => Promise<DayList>) {
+  const { rowCount } = await pool.query("SELECT 1 FROM meal_told WHERE told_at > $1 LIMIT 1", [new Date(at - IN_USE)]);
+  if (!rowCount) return null;
   const { buffets } = await getOrderingSettings();
   for (const day of [dayOf(at), dayOf(at + DAY)]) {
     const times = timesOn(buffets, day);
