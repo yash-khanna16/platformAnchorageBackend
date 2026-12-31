@@ -84,8 +84,9 @@ async function guestWrote(number: string, message: any) {
   if (picture) return photoCame(number, picture);
 }
 
-// The welcome asks for the email ID. It is saved also while the front desk writes in the chat, only the
-// thanks stay away then. A second address corrects the first one, but never one that staff typed in.
+// A guest sends an email ID, maybe because somebody asked for it. It is saved also while the front desk
+// writes in the chat, only the thanks stay away then. A second address corrects the first one, but never
+// one that staff typed in.
 //
 // "Send the bill to office@…" has an address too. So it counts only with nothing but such words around
 // it, or the guest's name. Everything else is for the front desk.
