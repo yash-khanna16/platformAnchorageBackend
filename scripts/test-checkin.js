@@ -1,4 +1,4 @@
-// A check-in on the live site without a real guest. It makes up two stays in a room "TEST", which
+// A check-in on the live site without a real guest. It makes up three stays in a room "TEST", which
 // does not exist, and afterwards takes away everything that came of them.
 //
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js start
@@ -6,20 +6,26 @@
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js order
 //   sudo docker exec platformAnchorageBackend node scripts/test-checkin.js end
 //
-// Between "start" and "look" both check in on /checkin: "Own Phone" on a new phone, "Front Desk" on
-// one with five check-ins in 30 days. End within 35 minutes, or the email after check-in goes out.
+// Between "start" and "look" two check in on /checkin: "Own Phone" on a new phone, "Front Desk" on
+// one with five check-ins in 30 days. "On The Way" checks in behind the personal link that "start"
+// prints, and has arrived once somebody presses Arrived on the page Arrivals.
+// End within 35 minutes, or the email after check-in goes out.
 // "order" only before a test order of "Own Phone": the guest gets an address nobody is written to.
-// Both can also eat, once Manage Meals has a plate for them. The kitchen must not be told meanwhile.
+// They can also eat, once Manage Meals has a plate for them. The kitchen must not be told meanwhile.
 require("aws-sdk/lib/maintenance_mode_message").suppress = true;
 const AWS = require("aws-sdk");
 const https = require("https");
 const { Client } = require("pg");
 
-const IDS = ["test-check-in-1", "test-check-in-2"];
+const IDS = ["test-check-in-1", "test-check-in-2", "test-check-in-3"];
 const EMAILS = ["own-phone@example.com", "front-desk@example.com"]; // the second one is typed at check-in
 
-// What a stay has instead of an email. The second guest starts with one.
-const NOBODY = ["own-phone@chotahaathi.com", "front-desk@chotahaathi.com"];
+// What a stay has instead of an email. The second and the third guest start with one.
+const NOBODY = ["own-phone@chotahaathi.com", "front-desk@chotahaathi.com", "on-the-way@chotahaathi.com"];
+
+// WhatsApp can't use the first two. The third is one that nobody has, set aside for films, so that the
+// front desk sees the messages of this guest and none can reach anybody.
+const PHONES = ["0000000001", "0000000002", "+1 202 555 0103"];
 
 const { DB_USER: user, DB_PASSWORD: password, DB_HOST: host, DB_PORT: port, DB_DATABASE: database } = process.env;
 const db = new Client({ user, password, host, port: Number(port), database, ssl: { rejectUnauthorized: false } });
@@ -35,27 +41,29 @@ async function start() {
   await db.query(
     `INSERT INTO bookings (booking_id, room, guest_name, guest_email, guest_phone, guest_company, guest_vessel,
        guest_rank, guest_id_number, checkin, checkout, meal_veg, meal_non_veg, breakfast, remarks, additional_info)
-     SELECT id, 'TEST', name, email, '000000000' || right(id, 1), 'TEST', 'TEST', 'TEST', 'TEST',
-       date_trunc('minute', now()) - interval '1 minute', date_trunc('minute', now()) + interval '2 hours', 0, 0, 0, '', ''
-     FROM unnest($1::text[], $2::text[], $3::text[]) AS stays (id, name, email)`,
-    [IDS, ["Own Phone", "Front Desk"], [EMAILS[0], NOBODY[1]]]
+     SELECT id, 'TEST', name, email, phone, 'TEST', 'TEST', 'TEST', 'TEST',
+       date_trunc('minute', now()) + comes * interval '1 minute', date_trunc('minute', now()) + leaves * interval '1 minute', 0, 0, 0, '', ''
+     FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[]) AS stays (id, name, email, phone, comes, leaves)`,
+    [IDS, ["Own Phone", "Front Desk", "On The Way"], [EMAILS[0], NOBODY[1], NOBODY[2]], PHONES, [-1, -1, 120], [120, 120, 300]]
   );
-  console.log('Two made-up guests wait to check in to room TEST. Finish with "end".');
+  console.log('Three made-up guests wait to check in to room TEST. Finish with "end".');
+  const { linkTo } = require("../dist/service/messages/link.js");
+  console.log(`The personal link of On The Way: ${linkTo(IDS[2])}`);
 }
 
 async function look() {
   const { rows } = await db.query(
     `SELECT guest_name, guest_email, to_char(checkin AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS arrived,
-       array_remove(ARRAY[document_url, document_url_back], NULL) AS photos
-     FROM bookings WHERE booking_id = ANY($1) ORDER BY booking_id`,
+       array_remove(ARRAY[document_url, document_url_back], NULL) AS photos, a.arrived_at IS NOT NULL AS here
+     FROM bookings LEFT JOIN arrivals a USING (booking_id) WHERE booking_id = ANY($1) ORDER BY booking_id`,
     [IDS]
   );
-  for (const { guest_name, guest_email, arrived, photos } of rows) {
+  for (const { guest_name, guest_email, arrived, photos, here } of rows) {
     if (!photos.length) {
       console.log(`${guest_name}: not checked in`);
       continue;
     }
-    console.log(`${guest_name}: checked in at ${arrived}, ${guest_email}`);
+    console.log(here ? `${guest_name}: checked in at ${arrived}, ${guest_email}` : `${guest_name}: the ID is here, the guest comes at ${arrived}`);
     for (const address of photos) {
       const { host, pathname } = new URL(address);
       const file = storage.headObject({ Bucket, Key: pathname.slice(1) }).promise();
@@ -87,6 +95,8 @@ async function look() {
   for (const { order_id, status } of orders) console.log(`Order ${order_id}: ${status}`);
   const { rows: ratings } = await db.query("SELECT rating FROM feedback WHERE booking_id = ANY($1)", [IDS]);
   for (const { rating } of ratings) console.log(`Rating of the stay: ${rating}`);
+  const { rows: messages } = await db.query("SELECT kind, state FROM messages WHERE booking_id = ANY($1) ORDER BY at", [IDS]);
+  for (const { kind, state } of messages) console.log(`Message ${kind}: ${state}`);
 }
 
 async function order() {
@@ -98,7 +108,7 @@ async function order() {
 async function end() {
   let stays = 0;
   for (const table of ["bookings", "logs"]) stays += (await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS])).rowCount;
-  for (const table of ["meals", "meal_marks", "meal_requests", "refused_requests"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
+  for (const table of ["meals", "meal_marks", "meal_requests", "refused_requests", "arrivals", "messages"]) await db.query(`DELETE FROM ${table} WHERE booking_id = ANY($1)`, [IDS]);
   await db.query("UPDATE meal_told SET plates = plates - $1::text[] WHERE plates ?| $1", [IDS]);
   const { rows } = await db.query("DELETE FROM orders WHERE booking_id = ANY($1) RETURNING order_id::text AS id", [IDS]);
   const orders = rows.map(({ id }) => id);
@@ -107,6 +117,7 @@ async function end() {
   await db.query("DELETE FROM coupon_usage_free_items WHERE usage_id = ANY($1)", [used.map(({ usage_id }) => usage_id)]);
   const ratings = (await db.query("DELETE FROM feedback WHERE booking_id = ANY($1)", [IDS])).rowCount;
   await db.query("DELETE FROM guests WHERE email = ANY($1)", [[...EMAILS, ...NOBODY]]);
+  await db.query("DELETE FROM chats WHERE phone = ANY($1)", [PHONES.map((phone) => phone.replace(/\D/g, ""))]);
   await db.query("DELETE FROM settings WHERE key = ANY($1)", [
     [...IDS.flatMap((id) => [`check_in_email:${id}`, `tea_time_email:${id}`, `low_rating:stay:${id}`]), ...orders.map((id) => `low_rating:order:${id}`)],
   ]);
@@ -131,4 +142,5 @@ db.connect()
     console.log(`STOPPED: ${error.message}`);
     process.exitCode = 1;
   })
-  .finally(() => db.end());
+  .finally(() => db.end())
+  .finally(() => process.exit()); // the link comes from the server's own code, whose timers would go on
