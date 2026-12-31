@@ -29,8 +29,9 @@ export type Arrival = {
   email: string;
   phone: string; // as typed
   booked_at: Date | null; // empty for bookings that the front desk didn't make
-  arrives: Date; // the planned arrival, and once the guest is there the real one
-  checkin: Date; // the same, but for a guest who changed rooms since: that begins a new booking
+  due: Date; // the arrival as booked
+  arrives: Date; // when the guest said to come, if that is later, and once the guest is there the real arrival
+  checkin: Date; // as `due`, but for a guest who changed rooms since: that begins a new booking
   checkout: Date;
   changed_rooms: boolean; // the end of the time in the old room, not of the stay
   front: string | null;
@@ -61,7 +62,7 @@ async function readStays(which: string, values: unknown[], now: number, from = "
   const { rows }: { rows: Arrival[] } = await pool.query(
     `SELECT s.booking_id, trim(coalesce(${guestName("s", "g")}, '')) AS name, trim(coalesce(${guestCompany("s", "g")}, '')) AS company,
        trim(s.room) AS room, trim(coalesce(s.guest_email, '')) AS email, trim(coalesce(${guestPhone("s", "g")}, '')) AS phone,
-       a.booked_at, coalesce(before.checkin, s.checkin) AS arrives, s.checkin, s.checkout, extract(second FROM s.checkout) <> 0 AS changed_rooms,
+       a.booked_at, coalesce(before.checkin, s.checkin) AS due, s.checkin, s.checkout, extract(second FROM s.checkout) <> 0 AS changed_rooms,
        s.document_url AS front, s.document_url_back AS back, a.photo_refused_at,
        CASE WHEN ${hasArrived("s", "a")} THEN coalesce(a.arrived_at, s.checkin) END AS arrived_at, a.arrived_at IS NOT NULL AS arrival_noted,
        (SELECT coalesce(jsonb_object_agg(kind, jsonb_build_object('state', state, 'at', at, 'details', details, 'car', car)), '{}')
@@ -69,7 +70,7 @@ async function readStays(which: string, values: unknown[], now: number, from = "
      FROM ${from} s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
        LEFT JOIN (${CHANGED_ROOMS}) before ON before.moved = s.checkin
      WHERE ${which}
-     ORDER BY arrives, s.booking_id`,
+     ORDER BY due, s.booking_id`,
     values
   );
   const ids = rows.map((guest) => guest.booking_id);
@@ -77,7 +78,7 @@ async function readStays(which: string, values: unknown[], now: number, from = "
   const nameOf = new Map<string, string>(names.rows.map(({ typed, company }: OtherName) => [letters(typed), company])); // one company in several spellings
   return rows.map((guest) => {
     const { from, pick_up } = (!guest.arrived_at && coming.get(guest.booking_id)) || { from: null, pick_up: null };
-    const arrives = new Date(Math.max(guest.arrives.getTime(), from ?? 0));
+    const arrives = new Date(Math.max(guest.due.getTime(), from ?? 0));
     const trip = tripOf(trips.get(guest.booking_id) ?? [], arrives, Boolean(guest.arrived_at), houses, now);
     return { ...guest, arrives, company: nameOf.get(letters(guest.company)) ?? guest.company, trip, ordered: trip ? null : pick_up };
   });

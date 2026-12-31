@@ -35,6 +35,7 @@ export function madeUpGuest(at: Moment, cases: Case[] = [], today = startOfDay(D
     email: email || at === "email_sent" || is("email_known") ? "ravi.kumar@example.com" : "",
     phone: "98000 00001",
     booked_at: null,
+    due: arrives,
     arrives,
     checkin: arrives,
     checkout: new Date(today + 4 * DAY + 10 * HOUR),

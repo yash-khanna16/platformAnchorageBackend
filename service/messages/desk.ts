@@ -29,7 +29,7 @@ export async function readArrivalsPage(at: number, now = Date.now()) {
   const isToday = startOfDay(now) === day;
   const late = isToday ? now - HALF_A_DAY : day; // who should have come and is still on the way
   const isOnDay = (time: number) => time >= day && time < day + DAY;
-  const comes = (guest: Arrival) => [guest.arrives.getTime(), arrivesAt(guest, settings.ride)];
+  const comes = (guest: Arrival) => [guest.due.getTime(), guest.arrives.getTime(), arrivesAt(guest, settings.ride)]; // after midnight is on both days
   const arriving = guests.filter((guest) => comes(guest).some((time) => isOnDay(time) || (!guest.arrived_at && time >= late && time < day)));
 
   const left = await whoLeftAndGets(all, day, day + DAY, now);
