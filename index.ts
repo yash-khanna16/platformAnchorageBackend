@@ -18,7 +18,7 @@ import staffRoutes from "./routes/staffroutes";
 import { siteRoutes, websiteAdminRoutes } from "./routes/websiteroutes";
 import brandRoutes from "./routes/brandroutes";
 import { deleteOldPhotos } from "./service/ordering/checkin";
-import { startCheckInEmails, startThankYouEmails } from "./service/ordering/followups";
+import { startCheckInEmails, startTeaTimeEmails, startThankYouEmails } from "./service/ordering/followups";
 import { startSorryEmails } from "./service/ordering/lowratings";
 import { startWebsiteEmails } from "./service/website/mail";
 import cron from "node-cron";
@@ -56,6 +56,7 @@ server.listen(port, () => {
 if (!process.env.TRIAL) {
   restoreWelcomeEmails().catch((error) => console.error("Error restoring welcome emails:", error));
   startCheckInEmails();
+  startTeaTimeEmails();
   startThankYouEmails();
   startSorryEmails();
   startWebsiteEmails();

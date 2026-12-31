@@ -4,8 +4,10 @@ import { randomUUID } from "crypto";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 import pool from "../../db";
-import { finalPrice, isMealOrder } from "../../constants";
+import { billOf, isMealOrder } from "../../constants";
 import { guestName } from "../../models/guestDetailsSql";
+import type { Treat } from "./menu";
+import { pictureWithChai } from "./pictures";
 
 dotenv.config();
 
@@ -44,6 +46,8 @@ const p = (html: string) => `<p style="margin:0 0 14px;font-size:15px;line-heigh
 const link = (url: string, text: string) => `<a href="${esc(url)}" style="color:#B91C1C">${text}</a>`;
 const button = (url: string, text: string, colour = "#DC2626") =>
   `<p style="margin:0 0 14px"><a href="${esc(url)}" style="display:block;background:${colour};color:#FFFFFF;font-size:16px;line-height:22px;font-weight:bold;text-align:center;text-decoration:none;padding:14px;border-radius:12px">${text}</a></p>`;
+const quietButton = (url: string, text: string) =>
+  `<p style="margin:0 0 14px"><a href="${esc(url)}" style="display:block;border:1px solid #DC2626;color:#B91C1C;font-size:16px;line-height:22px;font-weight:bold;text-align:center;text-decoration:none;padding:13px;border-radius:12px">${text}</a></p>`;
 
 const page = (body: string) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -74,18 +78,67 @@ export async function sendCodeEmail(to: string, code: string) {
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-// `dish` is what the offer gives, `terms` its second line, such as "With any snack or meal".
-export async function sendCheckInEmail(to: string, name: string, room: string, dish: string, terms: string) {
-  const gift = `free ${dish.toLowerCase()}`;
+// Three snacks side by side. A tap opens the cart with the snack and the free dish in it. Empty when there
+// are not enough snacks with a picture, then the email only has its button.
+function snackTiles({ free, snacks }: Treat, room: string, source: string): string {
+  const shown = snacks.flatMap((dish) => {
+    const picture = pictureWithChai(dish.item_id, free.item_id);
+    return picture ? [{ dish, picture, url: esc(tagged("/cart", { room, snack: dish.item_id, free: free.item_id }, source)) }] : [];
+  }).slice(0, 3);
+  if (shown.length < 2) return "";
+
+  // One row each for the pictures, the names and the prices: a name on two lines moves all of them.
+  const line = "1px solid #E5E7EB";
+  const row = (cell: (one: (typeof shown)[number]) => string, style: string) =>
+    `<tr>${shown
+      .map((one) => `<td width="${Math.floor(94 / shown.length)}%" align="center" style="border-left:${line};border-right:${line};${style}">${cell(one)}</td>`)
+      .join(`<td width="8" style="width:8px;font-size:0;line-height:0">&nbsp;</td>`)}</tr>`;
+  const to = (url: string, style: string, html: string) => `<a href="${url}" style="display:block;text-decoration:none;font-weight:bold;${style}">${html}</a>`;
+  return (
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-collapse:separate;table-layout:fixed">` +
+    row(({ dish, picture, url }) => to(url, "font-size:13px;line-height:18px;color:#4B5563", `<img src="${APP}${picture}" alt="${dish.type === "veg" ? "Veg" : "Non-veg"}" width="${Math.floor(460 / shown.length)}" style="display:block;width:100%;height:auto;border:0;border-radius:13px 13px 0 0">`), `border-top:${line};border-radius:14px 14px 0 0`) +
+    row(({ dish, url }) => to(url, "padding:2px 5px 0;font-size:14px;line-height:18px;color:#1F2937;word-wrap:break-word", esc(dish.name)), "") +
+    row(({ dish, url }) => to(url, "margin:8px;padding:8px 0;border-radius:18px;background:#DC2626;font-size:16px;line-height:20px;color:#FFFFFF", `₹${dish.price}`), `border-bottom:${line};border-radius:0 0 14px 14px`) +
+    `</table>`
+  );
+}
+
+const menuButton = (room: string, source: string, tiles: string) =>
+  tiles ? quietButton(tagged("/home", { room }, source), "See the whole menu") : button(tagged("/home", { room }, source), "See the menu");
+const freeName = ({ free }: Treat) => `free ${free.name.toLowerCase()}`;
+
+// `treat` is what the offer gives, its text is the second line of the offer, such as "With any snack or meal".
+export async function sendCheckInEmail(to: string, name: string, room: string, treat: Treat) {
+  const terms = treat.offer.text;
+  const tiles = snackTiles(treat, room, "check_in_email");
   await orderMail.sendMail({
     from: sender(process.env.COS_EMAIL),
     to,
-    subject: `Your ${gift} is waiting`,
+    subject: `Your ${freeName(treat)} is waiting`,
     html: page(
       p(`Hi ${esc(name)},`) +
         p(`Welcome to Anchorage. You are checked in to room ${esc(room)}.`) +
-        p(`Your first order comes with a <b>${esc(gift)}</b>${terms ? `, ${esc(lowerFirst(terms.replace(/\.$/, "")))}` : ""}. No code needed.`) +
-        button(tagged("/home", { room }, "check_in_email"), "See the menu") +
+        p(`Your first order comes with a <b>${esc(freeName(treat))}</b>${terms ? `, ${esc(lowerFirst(terms.replace(/\.$/, "")))}` : ""}. No code needed.`) +
+        tiles +
+        menuButton(room, "check_in_email", tiles) +
+        p("Team Anchorage")
+    ),
+  });
+}
+
+export async function sendTeaTimeEmail(to: string, name: string, room: string, treat: Treat) {
+  const dish = treat.free.name.toLowerCase();
+  const tiles = snackTiles(treat, room, "tea_time_email");
+  await orderMail.sendMail({
+    from: sender(process.env.COS_EMAIL),
+    to,
+    subject: `Tea time? Your ${dish} is free`,
+    html: page(
+      p(`Hi ${esc(name)},`) +
+        p(`Hungry before dinner? Pick a snack and we bring it to your room, with a ${esc(freeName(treat))}.`) +
+        tiles +
+        menuButton(room, "tea_time_email", tiles) +
+        `<p style="margin:0 0 14px;font-size:14px;line-height:21px;color:#4B5563">The ${esc(dish)} is free with your first order. You pay for the snack at the front desk. Prices are before GST.</p>` +
         p("Team Anchorage")
     ),
   });
@@ -193,10 +246,7 @@ export async function sendOrderEmail(order_id: string) {
   const order = rows[0];
 
   const placed = Number(order.created_at);
-  const sum = rows.reduce((total: number, row: any) => total + finalPrice(row.price) * row.qty, 0);
-  const beforeGst = rows.reduce((total: number, row: any) => total + Number(row.price) * row.qty, 0);
-  const gst = Number(order.gst) || 0;
-  const total = beforeGst - (Number(order.discount) || 0) + gst;
+  const { gst, saving, total } = billOf(rows, { ...order, platform_fee: 0, platform_fee_gst: 0 });
   const minutes = Math.max(0, ...rows.map((row: any) => Number(row.time_to_prepare) || 0));
   const ready = placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000;
   const essentials = rows.every((row: any) => row.category?.trim().toLowerCase() === "essentials");
@@ -219,10 +269,10 @@ export async function sendOrderEmail(order_id: string) {
       p(`Dear ${esc(order.guest || "Guest")},`) +
         p(`Thank you for your order. We have received order <b>#${esc(order.order_id)}</b> for room <b>${esc(order.room)}</b>, placed on ${day(placed)} at ${time(placed)}.`) +
         `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-top:1px solid #E5E7EB;border-bottom:1px solid #E5E7EB">` +
-        rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${finalPrice(item.price) * item.qty}`)).join("") +
-        (sum - total > 0 ? row("Offer", `−₹${sum - total}`) : "") +
+        rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
+        (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
+        (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
         row("Total", `₹${total}`, true) +
-        row("GST included", `₹${gst}`) +
         `</table>` +
         (order.remarks ? p(`Your note: ${esc(order.remarks)}`) : "") +
         p(when) +

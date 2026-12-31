@@ -5,7 +5,7 @@ import { finalPrice, getMealItemIds } from "../../constants";
 import { mealOn } from "../meals/times";
 import { clock, Now, readClock } from "./hours";
 import { getOrderingSettings } from "./settings";
-import { offersForMenu, readOffers } from "./offers";
+import { Offer, offersForMenu, readOffers, snacksOf } from "./offers";
 import { firstName, readStay, Stay } from "./guest";
 
 export type Kind = "food" | "essentials";
@@ -47,14 +47,24 @@ export async function readDishes(db: Db = pool): Promise<Dish[]> {
     }));
 }
 
-// The most ordered dishes, best first. By id, so a new name does not reset it.
-async function readPopular(dishes: Dish[]): Promise<string[]> {
+// The dishes that were ordered before, the most ordered first. By id, so a new name does not reset it.
+async function readRanking(dishes: Dish[]): Promise<string[]> {
   const { rows } = await pool.query(
     `SELECT item_id FROM order_details WHERE item_id = ANY($1::text[])
-     GROUP BY item_id ORDER BY count(*) DESC, item_id LIMIT 6`,
+     GROUP BY item_id ORDER BY count(*) DESC, item_id`,
     [dishes.map((dish) => dish.item_id)]
   );
   return rows.map((row: any) => row.item_id);
+}
+
+const POPULAR = 6; // so many of them count as popular
+
+// What can be ordered now, the most ordered first.
+function readyNow(dishes: Dish[], now: Now, ranking: string[]): Dish[] {
+  const place = ({ item_id }: Dish) => (ranking.includes(item_id) ? ranking.indexOf(item_id) : ranking.length);
+  return dishes
+    .filter((dish) => dish.kind === "food" && dish.available && now.canOrder(dish.day_and_night))
+    .sort((a, b) => place(a) - place(b));
 }
 
 export const fromLabel = (now: Now, dayAndNight: boolean): string | null => {
@@ -62,21 +72,25 @@ export const fromLabel = (now: Now, dayAndNight: boolean): string | null => {
   return at === null ? null : clock(at);
 };
 
-// The free dish this guest can still have, for the button below the green page at the buffet. Null when
-// it is used up, or when it can't be ordered right now.
-export async function readFreeOffer(booking_id: string, room: string): Promise<string | null> {
-  const [settings, dishes, stay] = await Promise.all([getOrderingSettings(), readDishes(), readStay(booking_id, room)]);
-  const now = readClock(settings);
-  const ready = dishes.filter((dish) => dish.kind === "food" && dish.available && now.canOrder(dish.day_and_night));
-  if (!stay || ready.length === 0) return null;
+export type Treat = { offer: Offer; free: Dish; snacks: Dish[] };
 
-  const offer = (await readOffers(stay)).find(({ type, free, groups, dishes: rules }) => {
-    const isFree = (dish: Dish) => free.some((one) => one.item_id === dish.item_id);
-    const opens = (dish: Dish) =>
-      groups.length + rules.length === 0 || groups.includes(dish.category_id) || rules.some((one) => one.item_id === dish.item_id);
-    return type === "free_item" && ready.some(isFree) && ready.some((dish) => !isFree(dish) && opens(dish));
+// The free dish this guest can still have, and the snacks that bring it along now, the most ordered first.
+export async function readTreat(stay: Stay, at = Date.now()): Promise<Treat | null> {
+  const [settings, dishes, offers] = await Promise.all([getOrderingSettings(), readDishes(), readOffers(stay)]);
+  const ready = readyNow(dishes, readClock(settings, at), await readRanking(dishes));
+  const treats = offers.flatMap((offer): Treat[] => {
+    const free = offer.type === "free_item" && dishes.find((dish) => dish.available && offer.free.some((one) => one.item_id === dish.item_id));
+    return free ? [{ offer, free, snacks: snacksOf(offer, ready) }] : [];
   });
-  return offer?.title ?? null;
+  return treats.find((treat) => treat.snacks.length > 0) ?? treats[0] ?? null;
+}
+
+// For the button below the green page at the buffet. Null when the free dish is used up, or when it can't
+// be ordered right now.
+export async function readFreeOffer(booking_id: string, room: string): Promise<string | null> {
+  const stay = await readStay(booking_id, room);
+  const treat = stay && (await readTreat(stay));
+  return treat?.snacks.length ? treat.offer.title : null;
 }
 
 export async function readMenu(stay: Stay | null) {
@@ -84,14 +98,16 @@ export async function readMenu(stay: Stay | null) {
   const now = readClock(settings);
   const onSale = all.filter((dish) => dish.available);
   const food = onSale.filter((dish) => dish.kind === "food");
-  const [popular, offers] = await Promise.all([readPopular(food), offersForMenu(stay, all)]);
+  const [ranking, offers] = await Promise.all([readRanking(food), readOffers(stay)]);
+  const popular = ranking.slice(0, POPULAR);
 
   // base_price is what a dish costs to make. It never goes to a guest.
   const card = (dish: Dish) => ({
     id: dish.item_id,
     name: dish.name,
     text: dish.description?.trim() ?? "",
-    price: dish.final,
+    price: dish.final, // what the guest pays
+    menuPrice: dish.price, // what the menu shows, before GST
     veg: dish.type === "veg",
     group: dish.category,
     minutes: dish.time_to_prepare,
@@ -111,7 +127,7 @@ export async function readMenu(stay: Stay | null) {
       from: now.canOrder(dish.day_and_night) ? null : fromLabel(now, dish.day_and_night),
     })),
     essentials: onSale.filter((dish) => dish.kind === "essentials").map(card),
-    offers,
+    offers: offersForMenu(offers, all, readyNow(food, now, ranking)),
     buffets: settings.buffets.filter((buffet) => buffet.days !== "off"),
     snow: settings.snow,
   };

@@ -9,9 +9,10 @@ import { whoEats } from "../service/meals/buffet";
 import { checkIn, namePhoto, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
+import { changeItem } from "../service/ordering/items";
 import { readMenu } from "../service/ordering/menu";
 import { checkItems, checkKind, placeOrder, rateOrder, readCart, readMyStay, readOrders } from "../service/ordering/order";
-import { getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
+import { changeOrderingSettings, getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 
@@ -73,7 +74,9 @@ export const confirm = answer((req) => confirmByNumber(roomOf(req), digitsOf(req
 export const code = answer((req) => sendCode(roomOf(req), text(req.body?.email, "The email")));
 export const checkCode = answer((req) => confirmByCode(roomOf(req), text(req.body?.email, "The email"), digitsOf(req.body?.code, 6), req.body?.who));
 
-export const orders = forGuest(async (stay) => ({ ok: true, orders: await readOrders(stay) }));
+// `left`: how long the stay goes on, in ms, so that an open page can put everything of it away in time.
+// Not the hour of check-out, because the clock of a phone can be wrong.
+export const orders = forGuest(async (stay) => ({ ok: true, orders: await readOrders(stay), left: new Date(stay.checkout).getTime() - Date.now() }));
 export const myStay = forGuest(async (stay) => ({ ok: true, ...(await readMyStay(stay)) }));
 export const rate = forGuest(async (stay, req) => {
   const stars = req.body?.stars;
@@ -114,6 +117,8 @@ export const checkin = answer((req) => {
 
 export const fetchOrderingSettings = answer(() => getOrderingSettings());
 export const putOrderingSettings = answer((req) => saveOrderingSettings(req.body));
+export const patchOrderingSettings = answer((req) => changeOrderingSettings(req.body));
+export const patchItem = answer((req) => changeItem(req.body));
 export const saveDayAndNight = answer(async (req) => {
   const { item_id, day_and_night } = req.body ?? {};
   if (typeof item_id !== "string" || typeof day_and_night !== "boolean") throw new BadInput("The item is missing.");

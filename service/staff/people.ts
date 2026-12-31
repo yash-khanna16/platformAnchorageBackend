@@ -40,11 +40,12 @@ export function checkName(value: unknown): string {
 // nobody the main owner. Which login that is, is set in the database and nowhere else.
 const mayManage = (me: Staff, access: string[]) => !access.includes("main") && (isMain(me) || !access.includes("full"));
 
-// Full access, or at least one page. Always in the same order, so that two lists can be compared.
+// Full access, view only, or at least one page. Always in the same order, so that two lists can be compared.
 export function checkAccess(value: unknown, me: Staff, was: string[] = []): string[] {
   if (!mayManage(me, was)) return was; // an owner who types their own name
   if (!Array.isArray(value)) throw new BadInput("The access is missing.");
   if (isMain(me) && value.includes("full")) return ["full"];
+  if (value.includes("view")) return ["view"];
   if (!PAGES.some((page) => value.includes(page))) throw new BadInput("Tick at least one page.");
   return TICKS.filter((tick) => value.includes(tick));
 }

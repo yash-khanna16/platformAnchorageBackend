@@ -2,7 +2,7 @@
 import { v4 as uuidv4 } from "uuid";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
-import { finalPrice, gstOn } from "../../constants";
+import { billOf, finalPrice, gstOn } from "../../constants";
 import { insertCouponUsageFreeItemsQuery, putCouponUsageQuery } from "../../models/cosqueries";
 import { fetchMovementByBookingIdModel } from "../../models/movementmodel";
 import { tellStaffOrdersChanged } from "../../socket";
@@ -68,6 +68,7 @@ async function price(stay: Stay | null, kind: Kind, wanted: Wanted[], db: Db = p
   const from = closed && times.length > 0 && !times.includes(null) ? clock(Math.max(...(times as number[]))) : null;
 
   const sum = lines.reduce((total, line) => total + line.dish.final * line.qty, 0);
+  const beforeGst = lines.reduce((total, line) => total + line.dish.price * line.qty, 0);
   const cart = {
     kind,
     phase: kind === "food" ? now.phase : ("open" as const),
@@ -80,12 +81,15 @@ async function price(stay: Stay | null, kind: Kind, wanted: Wanted[], db: Db = p
       name: dish.name,
       veg: dish.type === "veg",
       price: dish.final,
+      menuPrice: dish.price,
       qty,
       total: dish.final * qty,
     })),
     out,
     offers: offerLines,
     offer: applied ? { id: applied.coupon_id, title: applied.title, free: applied.free } : null,
+    beforeGst,
+    gst: sum - beforeGst, // of all dishes: the offer comes off after it
     sum,
     saving: applied?.saving ?? 0,
     total: sum - (applied?.saving ?? 0),
@@ -180,22 +184,20 @@ export async function readOrders(stay: Stay) {
       const placed = Number(order.created_at);
       const kind: Kind = items.every((item) => item.category?.trim().toLowerCase() === "essentials") ? "essentials" : "food";
       const minutes = Math.max(0, ...items.map((item) => Number(item.time_to_prepare) || 0));
-      const fee = (Number(order.platform_fee) || 0) + (Number(order.platform_fee_gst) || 0);
-      const beforeGst = items.reduce((total, item) => total + Number(item.price) * item.qty, 0);
-      const sum = items.reduce((total, item) => total + finalPrice(item.price) * item.qty, 0);
-      const discount = Number(order.discount) || 0;
-      const total = beforeGst - discount + (Number(order.gst) || 0) + fee;
+      const { beforeGst, withGst, gst, saving, fee, total } = billOf(items, order);
       return {
         id,
         kind,
         status: order.status,
         steps: { placed, accepted: ms(order.accepted_at), delivered: ms(order.delivered_at) },
         ready: kind === "food" ? placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000 : null,
-        items: items.map((item) => ({ id: item.item_id, name: item.name, qty: item.qty, price: finalPrice(item.price), veg: item.type === "veg" })),
+        items: items.map((item) => ({ id: item.item_id, name: item.name, qty: item.qty, price: finalPrice(item.price), menuPrice: Number(item.price), veg: item.type === "veg" })),
         note: order.remarks ?? "",
-        sum,
-        saving: discount > 0 ? Math.max(0, sum + fee - total) : 0,
-        offer: discount > 0 ? order.offer : null,
+        beforeGst,
+        gst,
+        sum: withGst,
+        saving,
+        offer: Number(order.discount) > 0 ? order.offer : null,
         fee, // only on orders from before the platform fee was dropped
         total,
         stars: Number(order.rating) > 0 ? Number(order.rating) : null,

@@ -36,14 +36,17 @@ function eatersIn(room: string, list: DayList, { meal, from, to }: Serving): Eat
   return people.map((guest, index) => ({ ...guest, id: personKey(guest), short: names[index], cell: guest.meals[meal] }));
 }
 
-// Everybody in the room while a meal is on. Null between the meals.
+// Everybody in the room while a meal is on. Null between the meals, and for a room whose guests
+// arrived after this meal or leave before it: they are no wrong number.
 export async function whoEats(room: string, at = Date.now()) {
   const serving = await servingNow(at);
   if (!serving) return null;
   const list = await readDay(serving.day, at);
+  const eaters = eatersIn(room, list, serving);
+  if (eaters.length === 0 && list.guests.some((guest) => guest.room === room.trim() && guest.checkout.getTime() > at)) return null;
   return {
     meal: serving.meal,
-    people: eatersIn(room, list, serving)
+    people: eaters
       .sort((a, b) => a.short.localeCompare(b.short))
       .map(({ id, short, cell }) => ({ id, name: short, planned: countOf(cell) > 0, came: cameAt(cell.came, serving) })),
   };

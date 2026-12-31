@@ -108,7 +108,7 @@ async function end() {
   const ratings = (await db.query("DELETE FROM feedback WHERE booking_id = ANY($1)", [IDS])).rowCount;
   await db.query("DELETE FROM guests WHERE email = ANY($1)", [[...EMAILS, ...NOBODY]]);
   await db.query("DELETE FROM settings WHERE key = ANY($1)", [
-    [...IDS.flatMap((id) => [`check_in_email:${id}`, `low_rating:stay:${id}`]), ...orders.map((id) => `low_rating:order:${id}`)],
+    [...IDS.flatMap((id) => [`check_in_email:${id}`, `tea_time_email:${id}`, `low_rating:stay:${id}`]), ...orders.map((id) => `low_rating:order:${id}`)],
   ]);
   const { rows: photos } = await db.query("SELECT name FROM checkin_photos WHERE booking_id = ANY($1)", [IDS]);
   for (const { name } of photos) {

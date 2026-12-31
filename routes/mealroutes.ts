@@ -1,8 +1,10 @@
 import { Router } from "express";
 import * as controller from "../controllers/mealscontroller";
+import { inOrder } from "../service/inOrder";
 
 // For staff, under /api/admin/meals
 export const deskMealRoutes = Router();
+deskMealRoutes.use(inOrder);
 deskMealRoutes.get("/fetchDay", controller.fetchDay);
 deskMealRoutes.get("/fetchNews", controller.fetchNews);
 deskMealRoutes.post("/plates", controller.plates);

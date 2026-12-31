@@ -54,8 +54,10 @@ move_names() {   # from this image, to that one
 put_back() {
   SWAPPING=no
   say "Something went wrong, so I am putting the old version back..."
-  "${D[@]}" rm -f "$NAME" >/dev/null 2>&1
-  "${D[@]}" rename "$BEFORE" "$NAME" >/dev/null 2>&1
+  if "${D[@]}" inspect "$BEFORE" >/dev/null 2>&1; then   # otherwise the live one still has its own name
+    "${D[@]}" rm -f "$NAME" >/dev/null 2>&1
+    "${D[@]}" rename "$BEFORE" "$NAME" >/dev/null 2>&1
+  fi
   "${D[@]}" update --restart="$POLICY" "$NAME" >/dev/null 2>&1
   "${D[@]}" start "$NAME" >/dev/null
   if is_up "$NAME"; then say "The old version is live again."; else say "PROBLEM: the old version did not start. Run: ${D[*]} logs --tail 50 $NAME"; fi

@@ -713,7 +713,7 @@ async function sendDeliveredEmail(orderid: string) {
                                         .map(
                                           (item) => `
                                           <li style="margin: 10px 0;">
-                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${finalPrice(item.price)}
+                                              <strong>${item.name}</strong> - Quantity: ${item.qty} - Price: ₹${item.price} + GST
                                               <br>
                                               <em>${item.description}</em>
                                           </li>
