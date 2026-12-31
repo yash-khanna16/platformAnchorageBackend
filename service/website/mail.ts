@@ -4,8 +4,9 @@ import { esc, isRealEmail, stayMail } from "../ordering/mail";
 import { Booking, readById } from "./bookings";
 import { clock, count, longDay, range } from "./days";
 import { House, readHouse, whoSleeps } from "./house";
-import { alarm, big, button, code, facts, Fact, foot, link, p, page, title } from "./letterpaper";
+import { alarm, big, button, code, facts, Fact, foot, link, p, page, plain, title } from "./letterpaper";
 import { Kind, sendDueEmails } from "./outbox";
+import { foundText } from "./source";
 
 // "+91 8287340468" is easier to read as "82873 40468".
 const phoneText = (phone: string) => phone.replace(/^\+91\s*(\d{5})\s*(\d{5})$/, "$1 $2");
@@ -24,6 +25,10 @@ const greeted = (name: string) => {
   return esc(TITLE.test(first) ? name.trim() : first);
 };
 
+// A car that fetches them.
+const pickUp = ({ pick_up }: Booking, more = ""): Fact[] =>
+  pick_up ? [{ name: "Pick-up", value: esc(pick_up.name), small: [`${rupees(pick_up.price)} extra`, pick_up.note && esc(pick_up.note), more].filter(Boolean).join(". ") }] : [];
+
 type Letter = { to: string | undefined; subject: string; html: string };
 
 const LETTERS: Record<Exclude<Kind, "request">, (booking: Booking, house: House) => Letter | null> = {
@@ -39,6 +44,7 @@ const LETTERS: Record<Exclude<Kind, "request">, (booking: Booking, house: House)
                 { name: "Booking code", value: code(b.code) },
                 { name: "Room", value: room(b), small: people(b) },
                 { name: "Check-in", value: longDay(b.from), small: `from ${clock(house.times.checkIn)}` },
+                ...pickUp(b, "We call you for the details."),
                 { name: "Check-out", value: longDay(b.to), small: `until ${clock(house.times.checkOut)}` },
                 { name: "To pay when you arrive", value: rupees(b.total), sum: true },
               ]) +
@@ -85,6 +91,7 @@ const forDesk = (b: Booking, house: House) =>
     { name: "Guest", value: esc(b.name), small: phoneLink(b.phone) },
     { name: "Room", value: `${esc(numbers(b))}, ${b.typeName}`, small: people(b, whoSleeps(house, b.type, b.rooms.map(({ guests }) => guests))) },
     { name: "Check-in", value: longDay(b.from), small: b.arrival && `arrives ${esc(b.arrival)}` },
+    ...pickUp(b),
     { name: "Check-out", value: longDay(b.to) },
     { name: "GST invoice", value: b.company ? esc(b.company) : "No", small: esc(b.gstin) },
     { name: "To collect", value: rupees(b.state === "cancelled" ? 0 : b.total), sum: true },
@@ -95,11 +102,13 @@ const forDesk = (b: Booking, house: House) =>
 async function requestLetter(id: string): Promise<Letter | null> {
   const { rows } = await pool.query("SELECT * FROM website_requests WHERE id = $1", [id]);
   if (!rows[0]) return null;
-  const { topic, name, company, phone, rooms, message } = rows[0];
+  const { topic, name, company, phone, rooms, message, source } = rows[0];
+  const found = foundText(source);
   const list: Fact[] = [
     { name: "Name", value: esc(name) },
     { name: topic === "software" ? "Guesthouse" : "Company", value: esc(company), small: rooms && count(rooms, "room") },
     { name: "Mobile number", value: phoneLink(phone) },
+    ...(found ? [{ name: "Found us", value: esc(found) }] : []),
   ];
   return {
     to: process.env.REQUESTS_EMAIL || process.env.OWNER_EMAIL,
@@ -120,17 +129,19 @@ const post = (letter: Letter & { text?: string }, { sender }: House) =>
   stayMail.sendMail({ from: { name: sender, address: process.env.NODE_MAIL_FROM_EMAIL ?? "" }, ...letter });
 
 // Goes out at once, because the guest waits for it. Nothing the visitor typed stands in it: it may be
-// somebody else's address.
+// somebody else's address. No picture, no link and no word about booking, or Gmail puts it under
+// "Promotions", where nobody is told that something has come.
 export async function sendCodeEmail(to: string, digits: string): Promise<void> {
   const house = await readHouse();
-  const what = "Type it in on the website to book your room. It works for 30 minutes.";
-  const others = "Not you? Then you can ignore this email. Nothing is booked.";
+  const lead = "Your verification code is";
+  const what = "Type it in on the website. It works for 30 minutes.";
+  const others = "Not you? Then you can ignore this email.";
   await post(
     {
       to,
-      subject: `${digits} is your code to book`,
-      html: page(title("Your code") + big(digits) + p(what) + foot([others]), house),
-      text: `Your code: ${digits}\n\n${what}\n\n${others}\n\n${house.name}`,
+      subject: `${digits} is your verification code`,
+      html: plain([p(lead), big(digits), p(what), p(others), p(esc(house.name))]),
+      text: `${lead} ${digits}\n\n${what}\n\n${others}\n\n${house.name}`,
     },
     house
   );

@@ -17,10 +17,16 @@ import { House, readHouse, whoSleeps } from "./house";
 import { planEmails } from "./outbox";
 import { addUp, divide, freeRooms, isOpen, Part, quoteFor, readStock, Stock } from "./rooms";
 import { Plan, priceOn, readSettings, WebsiteSettings } from "./settings";
+import type { Source } from "./source";
 
 type Db = Pick<PoolClient, "query">;
 
 // ---- Reading
+
+// A car that fetches the guests: from where, and what it costs with GST. `note`: what comes on top.
+export type PickUp = { name: string; price: number; note?: string };
+// The box "Send me offers": ticked from the start and left so, ticked by the guest, or the tick taken away.
+export type Offers = "left" | "yes" | "no";
 
 export type State = "confirmed" | "inside" | "over" | "cancelled";
 type Room = Part & { booking_id: string; room: string; from: string; to: string; there: boolean; arrived: boolean; leaves: string | null };
@@ -43,6 +49,8 @@ export type Booking = {
   company: string | null;
   gstin: string | null;
   unchecked: boolean; // nobody knows if the email is right, see codes.ts
+  pick_up: PickUp | null;
+  offers: Offers | null;
   rooms: Room[];
   total: number;
   created_at: Date;
@@ -112,6 +120,10 @@ export type NewBooking = {
   arrival: string | null;
   company: string | null;
   gstin: string | null;
+  pickUp: PickUp | null;
+  offers: Offers | null; // null: no box, or an empty one that stayed empty
+  offersText: string | null; // the words beside the box
+  source: Source | null;
   expect: number; // the total the guest saw
   unchecked: boolean;
 };
@@ -153,9 +165,12 @@ async function bookOnce(db: Db, input: NewBooking, now: number): Promise<{ booki
   if (!rooms) return { ok: false, reason: "taken" };
   const code = await newCode(db);
   await db.query(
-    `INSERT INTO website_bookings (id, code, key, type, plan, name, phone, email, arrival, company, gstin, unchecked)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-    [input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.name, input.phone, input.email, input.arrival, input.company, input.gstin, input.unchecked]
+    `INSERT INTO website_bookings (id, code, key, type, plan, name, phone, email, arrival, company, gstin, unchecked, pick_up, offers, offers_text, source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+    [
+      input.id, code, randomBytes(18).toString("base64url"), input.type, input.plan, input.name, input.phone, input.email, input.arrival, input.company, input.gstin, input.unchecked,
+      input.pickUp, input.offers, input.offersText, input.source,
+    ]
   );
   await writeRows(db, input, code, rooms.map((room, index) => ({ room, ...parts[index] })), stock);
   await planEmails(db, input.id, ["booked", "booked_desk"]);
@@ -200,15 +215,22 @@ async function sentBefore(db: Db, input: NewBooking, now: number): Promise<Booki
   return sent ?? found.find(same) ?? null;
 }
 
-// The answer to the first try got lost, and the guest corrected the name, the number or the email
-// before trying again. Without this they would wait for an email that went to the wrong address.
+// The answer to the first try got lost, and the guest corrected the name, the number or the email, or
+// ordered a car, before trying again. Without this they would wait for an email that went to the wrong address.
 async function correct(db: Db, booking: Booking, input: NewBooking): Promise<boolean> {
-  const { id, name, phone, email, company, gstin } = input;
-  const slip = booking.id === id && booking.state === "confirmed" && [booking.name !== name, booking.phone !== phone, booking.email !== email, booking.company !== company, booking.gstin !== gstin];
+  const { id, name, phone, email, company, gstin, pickUp, offers } = input;
+  const slip =
+    booking.id === id &&
+    booking.state === "confirmed" &&
+    [booking.name !== name, booking.phone !== phone, booking.email !== email, booking.company !== company, booking.gstin !== gstin, booking.pick_up?.name !== pickUp?.name, booking.offers !== offers];
   if (!slip || !slip.some(Boolean)) return false;
   const rooms = booking.rooms.map(({ booking_id }) => booking_id);
   const unchecked = booking.email === email ? booking.unchecked : input.unchecked;
-  await db.query("UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7, unchecked = $8 WHERE id = $1", [id, name, phone, email, input.arrival, company, gstin, unchecked]);
+  await db.query(
+    `UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7, unchecked = $8, pick_up = $9, offers = $10, offers_text = $11
+     WHERE id = $1`,
+    [id, name, phone, email, input.arrival, company, gstin, unchecked, pickUp, offers, input.offersText]
+  );
   await db.query("UPDATE bookings SET guest_name = $2, guest_phone = $3, additional_info = $4 WHERE booking_id = ANY($1)", [rooms, name, phone, wishes({ ...input, unchecked })]);
   await db.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [rooms[0], email]);
   await rememberGuest(db, email, input);
@@ -276,8 +298,15 @@ async function writeRows(db: Db, input: NewBooking, code: string, rooms: (Part &
   }
 }
 
-const wishes = ({ arrival, company, gstin, unchecked }: NewBooking): string =>
-  [arrival && `Arrives ${arrival}`, company && `GST invoice: ${company}, ${gstin}`, unchecked && "Email not checked, please call"].filter(Boolean).join(". ");
+const wishes = ({ arrival, pickUp, company, gstin, unchecked }: NewBooking): string =>
+  [
+    arrival && `Arrives ${arrival}`,
+    pickUp && `Pick-up: ${pickUp.name}, Rs ${pickUp.price.toLocaleString("en-IN")} extra`,
+    company && `GST invoice: ${company}, ${gstin}`,
+    unchecked && "Email not checked, please call",
+  ]
+    .filter(Boolean)
+    .join(". ");
 
 // Somebody we know keeps the details the desk has saved. A stranger could type any email.
 const rememberGuest = (db: Db, email: string, { name, phone }: NewBooking) =>
@@ -285,8 +314,8 @@ const rememberGuest = (db: Db, email: string, { name, phone }: NewBooking) =>
 
 // ---- What the guest sees. Never the room number: the desk may still change it.
 
-export const forGuest = ({ code, key, state, type, typeName, plan, guests, rooms, from, to, name, phone, email, total }: Booking) => ({
-  code, key, state, type, typeName, plan, guests, rooms: rooms.length, from, to, name, phone, email, total,
+export const forGuest = ({ code, key, state, type, typeName, plan, guests, rooms, from, to, name, phone, email, total, pick_up }: Booking) => ({
+  code, key, state, type, typeName, plan, guests, rooms: rooms.length, from, to, name, phone, email, total, pickUp: pick_up ?? undefined,
 });
 
 export async function openBooking(code: string, key: string): Promise<Found | Refused> {
@@ -350,5 +379,5 @@ export async function listBookings(now = Date.now()) {
   const bookings = await readWhere(pool, "EXISTS (SELECT 1 FROM website_rooms x WHERE x.website_id = w.id AND x.check_out >= $1)", [lately], now);
   return bookings
     .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
-    .map(({ id, key, rooms, ...booking }) => ({ ...booking, arrived: rooms.some(({ arrived }) => arrived), rooms: rooms.map(({ room }) => room) }));
+    .map(({ id, key, rooms, pick_up, ...booking }) => ({ ...booking, pickUp: pick_up?.name ?? null, arrived: rooms.some(({ arrived }) => arrived), rooms: rooms.map(({ room }) => room) }));
 }

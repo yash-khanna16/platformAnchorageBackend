@@ -31,6 +31,10 @@ export type Site = {
 };
 type Photo = { photo: string; alt: string };
 
+// `item`: its number in the list of the guest app, which has the price. `note`: "Parking at actual cost".
+// `pickUp`: guests can order it while they book, under this name, such as "Airport".
+type Car = { item: string; icon: string; name: string; note?: string; pickUp?: string };
+
 export type House = {
   name: string; // the short one, with the year from the setting "brand": the login page of the staff app shows both too
   since?: number;
@@ -44,6 +48,7 @@ export type House = {
   site: Site;
   times: Times;
   types: RoomType[];
+  cars?: Car[]; // on the website, see cars.ts
   taxes: { upTo?: number; percent: number }[]; // by the price of a night, the last one without a limit
   limits: { rooms: number; nights: number; daysAhead: number; openBookings: number };
 };

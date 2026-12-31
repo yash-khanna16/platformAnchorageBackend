@@ -18,10 +18,10 @@ INSERT INTO settings (key, value) VALUES ('house', '{
   "taxes": [{ "upTo": 7500, "percent": 5 }, { "percent": 18 }],
   "limits": { "rooms": 3, "nights": 30, "daysAhead": 180, "openBookings": 2 },
   "site": {
-    "title": "CVK Anchorage, guest house in Vasant Kunj, Delhi",
+    "title": "CVK Anchorage, premium rooms in Vasant Kunj, Delhi",
     "headline": "Drop anchor in Delhi.",
-    "line": "A guest house in Vasant Kunj, 10 km from the airport.",
-    "about": "Guest house in Vasant Kunj, 10 km from Delhi airport. Book online, pay when you arrive.",
+    "line": "Premium rooms in Vasant Kunj, 10 km from the airport.",
+    "about": "Premium rooms in Vasant Kunj, 10 km from Delhi airport. Book online, pay when you arrive.",
     "cover": { "photo": "deluxe-4", "alt": "A Deluxe room with trees outside the window" },
     "has": [
       ["shower", "Own bathroom"],

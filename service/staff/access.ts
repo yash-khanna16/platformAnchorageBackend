@@ -138,6 +138,10 @@ export const websiteRules: Record<string, Rule> = {
   "/fetchCompanies": quiet("bookings"),
   "/saveCompany": logged("bookings"),
   "/removeCompany": logged("bookings"),
+  "/fetchCustomers": quiet("bookings"),
+  "/addCustomer": logged("bookings"),
+  "/moveCustomer": logged("bookings"),
+  "/stopCustomer": logged("bookings"),
   "/cancelWebsiteBooking": deleting("bookings"),
 };
 

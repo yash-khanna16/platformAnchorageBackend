@@ -9,6 +9,7 @@ const after = (time: string) => (Number(time.slice(0, 2)) * 60 + Number(time.sli
 
 export const startOf = (day: string): number => Date.parse(`${day}T00:00:00+05:30`);
 export const dayOf = (time: number): string => new Date(time + INDIA).toISOString().slice(0, 10);
+export const minuteOf = (time: number): string => new Date(time + INDIA).toISOString().slice(0, 16); // "2027-01-07T19:52"
 export const addDays = (day: string, count: number): string => dayOf(startOf(day) + count * DAY);
 export const nightsBetween = (from: string, to: string): number => Math.round((startOf(to) - startOf(from)) / DAY);
 export const nightsOf = (from: string, to: string): string[] => Array.from({ length: Math.max(0, nightsBetween(from, to)) }, (_, i) => addDays(from, i));

@@ -8,13 +8,16 @@ import { readCompanies, removeCompany, saveCompany } from "../service/brand";
 import { BadInput } from "../service/ordering/errors";
 import { isRealEmail } from "../service/ordering/mail";
 import { book, cancelAsDesk, cancelAsGuest, findBooking, listBookings, NewBooking, openBooking } from "../service/website/bookings";
+import { readCars } from "../service/website/cars";
 import { checkEmail } from "../service/website/codes";
+import { addCustomer, listCustomers, moveCustomer, NewCustomer, State, STATES, stopCustomer } from "../service/website/customers";
 import { addDays, arrivals, dayOf, isDay, nightsBetween, shortDay, tonight } from "../service/website/days";
 import { House, readHouse, RoomType } from "../service/website/house";
 import { visitorOf, waitFor } from "../service/website/limits";
 import { saveRequest } from "../service/website/requests";
 import { readStock, search, start } from "../service/website/rooms";
 import { readForStaff, readSettings, saveSettings, switchWebsite as switchOnOrOff } from "../service/website/settings";
+import { sourceOf } from "../service/website/source";
 
 // ---- What is typed
 
@@ -24,6 +27,13 @@ function text(value: unknown, message: string, least = 1, most = 100): string {
   return clean;
 }
 const optional = (value: unknown, message: string, most: number) => (value ? text(value, message, 1, most) : null);
+
+// With its line breaks.
+function longText(value: unknown, most: number): string | null {
+  const long = typeof value === "string" ? value.trim() : "";
+  if (long.length > most) throw new BadInput("Please write a shorter message.");
+  return long || null;
+}
 
 function whole(value: unknown, least: number, most: number, message: string): number {
   const number = typeof value === "string" && /^\d{1,4}$/.test(value) ? Number(value) : value;
@@ -75,9 +85,22 @@ function arrivalOf(value: unknown, from: string, { times }: House): string | nul
   return arrivals(times).find(({ id }) => id === value)?.text ?? null;
 }
 
+async function pickUpOf(value: unknown, house: House): Promise<NewBooking["pickUp"]> {
+  if (!value) return null;
+  const car = (await readCars(house)).find(({ pickUp }) => pickUp === value);
+  if (!car) throw new BadInput("This pick-up is not offered any more. Please choose again, or call us.");
+  return { name: car.pickUp as string, price: car.price, note: car.note };
+}
+
+// Without the words beside the box nobody could show later what the guest agreed to, so then it counts for nothing.
+function offersOf({ offers, offersText }: any): Pick<NewBooking, "offers" | "offersText"> {
+  const words = typeof offersText === "string" ? offersText.trim() : "";
+  return ["left", "yes", "no"].includes(offers) && words && words.length <= 200 ? { offers, offersText: words } : { offers: null, offersText: null };
+}
+
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
-function bookingOf(body: any, house: House, now: number): NewBooking {
+async function bookingOf(body: any, house: House, now: number): Promise<NewBooking> {
   const stay = stayOf(body?.from, body?.to, house, now);
   const type = typeOf(body.type, house);
   const rooms = roomsOf(body.rooms, house);
@@ -97,6 +120,9 @@ function bookingOf(body: any, house: House, now: number): NewBooking {
     phone: phoneOf(body.phone),
     email: emailOf(body.email),
     arrival: arrivalOf(body.arrival, stay.from, house),
+    pickUp: await pickUpOf(body.pickUp, house),
+    ...offersOf(body),
+    source: sourceOf(body.source),
     expect: whole(body.expect, 1, 1e8, RELOAD),
     unchecked: false,
   };
@@ -119,11 +145,13 @@ const limited = async (what: string, most: number, minutes: number, req: Request
 };
 
 export const siteStart = answer(async () => {
-  const companies = readCompanies().catch((error) => {
-    console.error("The website does without the companies:", error);
+  const without = (what: string) => (error: Error) => {
+    console.error(`The website does without the ${what}:`, error);
     return [];
-  });
-  return { ...start(await readStock()), companies: (await companies).map(({ name, logo }) => ({ name, logo })) };
+  };
+  const companies = readCompanies().catch(without("companies"));
+  const stock = await readStock();
+  return { ...start(stock), cars: await readCars(stock.house).catch(without("cars")), companies: (await companies).map(({ name, logo }) => ({ name, logo })) };
 });
 
 export const siteRooms = answer(async ({ query }) => {
@@ -134,7 +162,7 @@ export const siteRooms = answer(async ({ query }) => {
 
 export const siteBook = answer(async (req) => {
   const now = Date.now();
-  const input = bookingOf(req.body, await readHouse(), now);
+  const input = await bookingOf(req.body, await readHouse(), now);
   if ((await readSettings()).code) {
     const email = await checkEmail(input, { visit: idOf(req.body.visit), typed: digitsOf(req.body.code), visitor: visitorOf(req) }, now);
     if ("ok" in email) return email;
@@ -153,17 +181,16 @@ export const siteFind = answer((req) => {
 });
 
 export const siteRequest = answer((req) => {
-  const { id, topic, name, company, phone, rooms, message } = req.body ?? {};
+  const { id, topic, name, company, phone, rooms, message, source } = req.body ?? {};
   if (topic !== "company" && topic !== "software") throw new BadInput(RELOAD);
-  const long = typeof message === "string" ? message.trim() : "";
-  if (long.length > 1000) throw new BadInput("Please write a shorter message.");
   const request = {
     id: idOf(id), topic,
     name: text(name, "Please enter your name.", 2, 80),
     company: text(company, topic === "software" ? "Please enter the name and city." : "Please enter your company.", 1, 120),
     phone: phoneOf(phone),
     rooms: rooms ? whole(rooms, 1, 999, "Please enter how many rooms you have.") : null,
-    message: long || null,
+    message: longText(message, 1000),
+    source: sourceOf(source),
   } as const;
   return limited("request", 5, 60, req, () => saveRequest(request));
 });
@@ -177,6 +204,46 @@ export const switchWebsite = answer((req) => switchOnOrOff(req.body ?? {}));
 export const fetchCompanies = answer(() => readCompanies());
 export const changeCompany = answer((req) => saveCompany(req.body ?? {}));
 export const dropCompany = answer((req) => removeCompany(req.body?.id));
+
+export const fetchCustomers = answer(() => listCustomers());
+export const newCustomer = answer(async ({ body }) => {
+  await addCustomer(customerOf(body ?? {}));
+  return listCustomers();
+});
+export const nextCustomer = answer(async ({ body }) => {
+  if (!STATES.includes(body?.state)) throw new BadInput(RELOAD);
+  await moveCustomer(idOf(body.id), body.state as State, optional(body.reason, "Please write a shorter reason.", 120));
+  return listCustomers();
+});
+export const dropCustomer = answer(async ({ body }) => {
+  await stopCustomer(idOf(body?.id));
+  return listCustomers();
+});
+
+// Typed in by the desk, so an office number is fine too. One of the two ways to reach them has to be there.
+function customerOf({ id, kind, name, company, phone, email, found, about }: any): NewCustomer {
+  if (kind !== "company" && kind !== "demo") throw new BadInput(RELOAD);
+  if (!phone && !email) throw new BadInput("Enter the phone number or the email.");
+  return {
+    id: idOf(id), kind,
+    name: text(name, "Enter the name.", 2, 120),
+    company: optional(company, "The company name is too long.", 120),
+    phone: phone ? deskPhoneOf(phone) : null,
+    email: email ? emailOf(email) : null,
+    found: optional(found, RELOAD, 60),
+    about: longText(about, 500) ?? "",
+  };
+}
+
+// "98765 43210" and "09876543210" become "+919876543210", like the numbers from the website.
+function deskPhoneOf(value: unknown): string {
+  const phone = text(value, "Check the phone number.", 6, 30);
+  const digits = phone.replace(/\D/g, "");
+  if (/[^\d\s()+/.-]/.test(phone) || digits.length < 6 || digits.length > 15) throw new BadInput("Check the phone number.");
+  const mobile = /^(?:0|91)?([6-9]\d{9})$/.exec(digits);
+  return mobile ? `+91${mobile[1]}` : phone;
+}
+
 export const cancelWebsiteBooking = answer(async ({ headers }) => {
   await cancelAsDesk(codeOf(headers.bookingcode));
   return listBookings();

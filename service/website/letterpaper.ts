@@ -18,7 +18,7 @@ export const button = (url: string, text: string) =>
   `<a href="${esc(url)}" style="display:inline-block;padding:14px 28px;color:#FFFFFF;font-weight:bold;text-decoration:none">${text}</a></td></tr></table>`;
 
 export const code = (text: string) => `<span style="letter-spacing:2px">${text}</span>`;
-export const big = (digits: string) => `<p style="margin:16px 0 0;font-size:40px;line-height:48px;font-weight:bold;letter-spacing:6px;color:${NAVY}">${digits}</p>`;
+export const big = (digits: string) => `<p style="margin:4px 0 0;font-size:32px;line-height:40px;font-weight:bold;letter-spacing:4px">${digits}</p>`;
 export type Fact = { name: string; value: string; small?: string | null; sum?: boolean };
 export const facts = (list: Fact[]) => {
   const cell = (side: "left" | "right", more: string, html: string) => `<td align="${side}" valign="top" style="padding:13px 0;border-bottom:${LINE};${more}">${html}</td>`;
@@ -36,6 +36,10 @@ const masthead = ({ website, name, since }: House) =>
   `<table ${TABLE}><tr><td valign="top"><img src="${esc(website)}/mark.png" alt="" width="50" height="89" style="display:block"></td>` +
   `<td valign="top" style="padding:${since ? 13 : 21}px 0 0 16px;font-size:23px;line-height:26px;${TITLES}">${esc(name)}` +
   `${since ? `<br><span style="font-family:'Helvetica Neue',Arial,sans-serif;font-size:14px;line-height:20px;color:${QUIET}">Since ${since}</span>` : ""}</td></tr></table>`;
+
+// A few lines and nothing else, as somebody would write them.
+export const plain = (lines: string[]) =>
+  `<!DOCTYPE html>\n<html lang="en"><head><meta charset="UTF-8"></head><body style="font-family:Arial,sans-serif;font-size:16px;line-height:24px">${lines.join("\n")}</body></html>`;
 
 export const page = (body: string, house?: House) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="color-scheme" content="light"></head>

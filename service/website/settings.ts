@@ -16,6 +16,8 @@ type Days = { from: string; to: string }; // both days included
 export type WebsiteSettings = {
   open: boolean;
   code?: "email" | null; // guests confirm their email before they can book, see codes.ts
+  offers?: "ticked" | "unticked" | null; // the box "Send me offers" and how it is at the start, see customers.ts. null: no box
+  google?: string | null; // visits to the website are counted in this property of Google Analytics
   types: Record<string, ForType>; // by the id of the room type
   other: (Days & { type: string; change: number })[]; // a night on these days costs so much more, or less
   closed: Days[];
@@ -23,8 +25,8 @@ export type WebsiteSettings = {
 
 type Db = Pick<PoolClient, "query">;
 const KEY = "website";
-const NOTHING: WebsiteSettings = { open: false, code: null, types: {}, other: [], closed: [] };
-type Switches = Pick<WebsiteSettings, "open" | "code">;
+const NOTHING: WebsiteSettings = { open: false, code: null, offers: null, types: {}, other: [], closed: [] };
+type Switches = Pick<WebsiteSettings, "open" | "code" | "offers">;
 const EMPTY: ForType = { rooms: [], prices: { room: [], breakfast: [] } };
 
 export async function readSettings(db: Db = pool): Promise<WebsiteSettings> {
@@ -81,7 +83,7 @@ const list = (value: unknown): any[] => {
   return value;
 };
 
-export function checkSettings(value: any, roomTypes: RoomType[]): Omit<WebsiteSettings, keyof Switches> {
+export function checkSettings(value: any, roomTypes: RoomType[]): Pick<WebsiteSettings, "types" | "other" | "closed"> {
   const taken = new Set<string>();
   const types: WebsiteSettings["types"] = {};
   for (const type of roomTypes) {
@@ -142,7 +144,7 @@ export async function readForStaff(now = Date.now()): Promise<ForStaff> {
 }
 
 // Pages stay open for hours. One that was opened before somebody else's change can't undo it. The same
-// once more is fine: on a bad line it comes twice, or the answer got lost.
+// once more is fine: on a bad line it comes twice, or the answer got lost. The switches stay as they are.
 export async function saveSettings(value: any): Promise<ForStaff> {
   const settings = checkSettings(value, (await readHouse()).types);
   const chosen = Object.values(settings.types).flatMap(({ rooms }) => rooms);
@@ -152,19 +154,21 @@ export async function saveSettings(value: any): Promise<ForStaff> {
 
   const { rowCount } = await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)
-     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value || jsonb_build_object('open', settings.value->'open', 'code', settings.value->'code'), modified_at = now()
-     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}') OR settings.value - '{open,code}'::text[] = EXCLUDED.value - '{open,code}'::text[]`,
-    [KEY, JSON.stringify({ ...NOTHING, ...settings }), value.saved ?? ""]
+     ON CONFLICT (key) DO UPDATE SET value = settings.value || $4::jsonb, modified_at = now()
+     WHERE settings.modified_at::text = $3 OR ($3 = '' AND settings.value->'types' = '{}')
+       OR jsonb_build_object('types', settings.value->'types', 'other', settings.value->'other', 'closed', settings.value->'closed') = $4::jsonb`,
+    [KEY, JSON.stringify({ ...NOTHING, ...settings }), value.saved ?? "", JSON.stringify(settings)]
   );
   if (rowCount === 0) throw new BadInput("Somebody else changed this meanwhile. Please reload the page.");
   return readForStaff();
 }
 
 // The switches work at once, also on a page that is open since the morning. Only what is sent changes.
-export async function switchWebsite({ open, code }: { open?: unknown; code?: unknown }): Promise<ForStaff> {
+export async function switchWebsite({ open, code, offers }: { [name in keyof Switches]?: unknown }): Promise<ForStaff> {
   const change: Partial<Switches> = {};
   if (typeof open === "boolean") change.open = open;
   if (code === "email" || code === null) change.code = code;
+  if (offers === "ticked" || offers === "unticked") change.offers = offers;
   if (Object.keys(change).length === 0) throw new BadInput("Something is missing. Please reload the page.");
   await pool.query(
     `INSERT INTO settings (key, value) VALUES ($1, $2)

@@ -23,4 +23,8 @@ websiteAdminRoutes.post("/switchWebsite", controller.switchWebsite);
 websiteAdminRoutes.get("/fetchCompanies", controller.fetchCompanies);
 websiteAdminRoutes.post("/saveCompany", controller.changeCompany);
 websiteAdminRoutes.post("/removeCompany", controller.dropCompany);
+websiteAdminRoutes.get("/fetchCustomers", controller.fetchCustomers);
+websiteAdminRoutes.post("/addCustomer", controller.newCustomer);
+websiteAdminRoutes.post("/moveCustomer", controller.nextCustomer);
+websiteAdminRoutes.post("/stopCustomer", controller.dropCustomer);
 websiteAdminRoutes.post("/cancelWebsiteBooking", askOwnPassword("/api/admin/website/cancelWebsiteBooking", "bookingcode"), controller.cancelWebsiteBooking);

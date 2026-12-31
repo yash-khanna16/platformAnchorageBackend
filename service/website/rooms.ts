@@ -112,6 +112,8 @@ export function start(stock: Stock) {
   return {
     open: isOpen(stock),
     code: settings.code ?? undefined,
+    offers: settings.offers ?? undefined,
+    google: settings.google ?? undefined,
     house: { name, since, fullName, phone, email, address, company, website, site, checkIn: clock(times.checkIn), checkOut: clock(times.checkOut) },
     arrivals: arrivals(times),
     limits,
