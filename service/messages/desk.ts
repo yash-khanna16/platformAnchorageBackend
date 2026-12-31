@@ -88,6 +88,7 @@ export type Waiting = {
   names: string[]; // two who share a car need one driver
   kind: string | null;
   message: string | null;
+  at: string | null; // its moment
   failed: boolean;
   about_car: boolean;
   trip: string | null;
@@ -109,13 +110,14 @@ export async function whatWaits(now = Date.now()): Promise<Waiting[]> {
     if (trip && isPressing(guest, settings.remind, now)) {
       const same = waiting.find((other) => other.what === "driver" && other.trip === trip.id);
       if (same) same.names.push(name);
-      else waiting.push({ ...one, what: "driver", names: [name], kind: null, message: null, failed: false, about_car: true, from: trip.at.getTime() });
+      else waiting.push({ ...one, what: "driver", names: [name], kind: null, message: null, at: null, failed: false, about_car: true, from: trip.at.getTime() });
     }
     const next = planFor(guest, all, settings, now)[0];
     if (!next || !needsTap(next, all, settings, now) || chat?.stopped) continue;
-    const { email, car } = about(all.find((message) => message.kind === next.kind)!.at);
+    const { at } = all.find((message) => message.kind === next.kind)!;
+    const { email, car } = about(at);
     if (!email && "problem" in numberOf(guest, companies)) continue;
-    waiting.push({ ...one, what: "message", names: [name], kind: next.kind, message: next.name, failed: next.failed, about_car: Boolean(car), from: next.from });
+    waiting.push({ ...one, what: "message", names: [name], kind: next.kind, message: next.name, at, failed: next.failed, about_car: Boolean(car), from: next.from });
   }
   // The next pick-up first, then what has waited longest.
   const order = ({ pick_up, from }: { pick_up: number | null; from: number }) => pick_up ?? now + DAY + from / DAY;
