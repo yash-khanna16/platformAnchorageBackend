@@ -3,7 +3,7 @@
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
 import pool from "../../db";
-import { finalPrice, isMealOrder } from "../../constants";
+import { billOf, isMealOrder } from "../../constants";
 import { guestName } from "../../models/guestDetailsSql";
 
 dotenv.config();
@@ -191,10 +191,7 @@ export async function sendOrderEmail(order_id: string) {
   const order = rows[0];
 
   const placed = Number(order.created_at);
-  const sum = rows.reduce((total: number, row: any) => total + finalPrice(row.price) * row.qty, 0);
-  const beforeGst = rows.reduce((total: number, row: any) => total + Number(row.price) * row.qty, 0);
-  const gst = Number(order.gst) || 0;
-  const total = beforeGst - (Number(order.discount) || 0) + gst;
+  const { gst, saving, total } = billOf(rows, { ...order, platform_fee: 0, platform_fee_gst: 0 });
   const minutes = Math.max(0, ...rows.map((row: any) => Number(row.time_to_prepare) || 0));
   const ready = placed + (minutes + (Number(order.delay) || 0)) * 60 * 1000;
   const essentials = rows.every((row: any) => row.category?.trim().toLowerCase() === "essentials");
@@ -217,10 +214,10 @@ export async function sendOrderEmail(order_id: string) {
       p(`Dear ${esc(order.guest || "Guest")},`) +
         p(`Thank you for your order. We have received order <b>#${esc(order.order_id)}</b> for room <b>${esc(order.room)}</b>, placed on ${day(placed)} at ${time(placed)}.`) +
         `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;border-top:1px solid #E5E7EB;border-bottom:1px solid #E5E7EB">` +
-        rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${finalPrice(item.price) * item.qty}`)).join("") +
-        (sum - total > 0 ? row("Offer", `−₹${sum - total}`) : "") +
+        rows.map((item: any) => row(`${esc(item.name)} × ${item.qty}`, `₹${Number(item.price) * item.qty}`)).join("") +
+        (gst > 0 ? row("GST (5%)", `₹${gst}`) : "") +
+        (saving > 0 ? row("Offer", `−₹${saving}`) : "") +
         row("Total", `₹${total}`, true) +
-        row("GST included", `₹${gst}`) +
         `</table>` +
         (order.remarks ? p(`Your note: ${esc(order.remarks)}`) : "") +
         p(when) +

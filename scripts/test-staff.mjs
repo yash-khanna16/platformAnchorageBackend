@@ -28,6 +28,7 @@ const CHANGES = [
   ["/api/admin/cos/updateOrderStatus"],
   ["/api/admin/cos/changeOrderingSettings", {}],
   ["/api/admin/cos/saveDayAndNight", {}],
+  ["/api/admin/cos/changeItem", {}],
   ["/api/admin/followUpLowRating", {}],
   ["/api/staff/add", {}],
 ];

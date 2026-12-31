@@ -91,7 +91,8 @@ export async function readMenu(stay: Stay | null) {
     id: dish.item_id,
     name: dish.name,
     text: dish.description?.trim() ?? "",
-    price: dish.final,
+    price: dish.final, // what the guest pays
+    menuPrice: dish.price, // what the menu shows, before GST
     veg: dish.type === "veg",
     group: dish.category,
     minutes: dish.time_to_prepare,
