@@ -52,6 +52,7 @@ export type Booking = {
   unchecked: boolean; // nobody knows if the email is right, see codes.ts
   pick_up: PickUp | null;
   offers: Offers | null;
+  offers_text: string | null;
   rooms: Room[];
   total: number;
   created_at: Date;
@@ -212,19 +213,24 @@ async function sentBefore(db: Db, input: NewBooking, now: number): Promise<Booki
 
 // The answer to the first try got lost, and the guest corrected the name, the number or the email, or
 // ordered a car, before trying again. Without this they would wait for an email that went to the wrong address.
-async function correct(db: Db, booking: Booking, input: NewBooking): Promise<boolean> {
-  const { id, name, phone, email, company, gstin, pickUp, offers } = input;
-  const slip =
-    booking.id === id &&
-    booking.state === "confirmed" &&
-    [booking.name !== name, booking.phone !== phone, booking.email !== email, booking.company !== company, booking.gstin !== gstin, booking.pick_up?.name !== pickUp?.name, booking.offers !== offers];
-  if (!slip || !slip.some(Boolean)) return false;
+// Whoever books once more in a second tab, because the car was forgotten, gets it too. But from there
+// something is only added: nobody knows which of the two the guest filled in last.
+async function correct(db: Db, booking: Booking, sent: NewBooking): Promise<boolean> {
+  const { offers_text: offersText, ...kept } = booking;
+  const missing = { arrival: kept.arrival ?? sent.arrival, company: kept.company ?? sent.company, gstin: kept.gstin ?? sent.gstin, pickUp: kept.pick_up ?? sent.pickUp };
+  const input = kept.id === sent.id ? sent : { ...sent, ...missing, id: kept.id, name: kept.name, unchecked: kept.unchecked, offers: kept.offers, offersText };
+  const { id, name, phone, email, arrival, company, gstin, pickUp, offers } = input;
+  const slip = [
+    booking.name !== name, booking.phone !== phone, booking.email !== email, booking.arrival !== arrival, booking.company !== company, booking.gstin !== gstin,
+    booking.pick_up?.name !== pickUp?.name, booking.offers !== offers,
+  ];
+  if (booking.state !== "confirmed" || !slip.some(Boolean)) return false;
   const rooms = booking.rooms.map(({ booking_id }) => booking_id);
   const unchecked = booking.email === email ? booking.unchecked : input.unchecked;
   await db.query(
     `UPDATE website_bookings SET name = $2, phone = $3, email = $4, arrival = $5, company = $6, gstin = $7, unchecked = $8, pick_up = $9, offers = $10, offers_text = $11
      WHERE id = $1`,
-    [id, name, phone, email, input.arrival, company, gstin, unchecked, pickUp, offers, input.offersText]
+    [id, name, phone, email, arrival, company, gstin, unchecked, pickUp, offers, input.offersText]
   );
   await db.query("UPDATE bookings SET guest_name = $2, guest_phone = $3, additional_info = $4 WHERE booking_id = ANY($1)", [rooms, name, phone, wishes({ ...input, unchecked })]);
   await db.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [rooms[0], email]);
