@@ -1,12 +1,11 @@
-// Two emails that bring guests back to ordering: one after they checked in online, and
-// one after they left.
+// Three emails that bring guests back to ordering: one after they checked in online, one at tea time to
+// those who have not ordered yet, and one after they left.
 import pool, { withTransaction } from "../../db";
 import { guestName } from "../../models/guestDetailsSql";
 import { firstName, Stay } from "./guest";
-import { isRealEmail, sendCheckInEmail, sendThankYouEmail } from "./mail";
-import { readDishes } from "./menu";
-import { readClock } from "./hours";
-import { readOffers } from "./offers";
+import { isRealEmail, sendCheckInEmail, sendTeaTimeEmail, sendThankYouEmail, whyNotSent } from "./mail";
+import { readTreat } from "./menu";
+import { readClock, span, startOfDay } from "./hours";
 import { getOrderingSettings } from "./settings";
 import { priorityQueue } from "../priorityqueue";
 
@@ -72,15 +71,83 @@ export async function checkInEmail(booking_id: string): Promise<boolean> {
   const stay: Stay | undefined = rows[0];
   if (!stay || !isRealEmail(stay.email)) return false;
 
-  const dishes = await readDishes();
-  for (const offer of await readOffers(stay)) {
-    if (offer.type !== "free_item") continue;
-    const dish = dishes.find((d) => d.available && offer.free.some((free) => free.item_id === d.item_id));
-    if (!dish) continue;
-    await sendCheckInEmail(stay.email.trim(), firstName(stay.name) ?? "there", stay.room, dish.name, offer.text);
-    return true;
+  const treat = await readTreat(stay);
+  if (!treat) return false;
+  await sendCheckInEmail(stay.email.trim(), firstName(stay.name) ?? "there", stay.room, treat);
+  return true;
+}
+
+// Every stay, running or over, with the address and the name each in one spelling.
+const STAYS = `stays AS (
+  SELECT s.booking_id, s.room, s.checkin, s.checkout, lower(trim(s.guest_email)) AS email, s.guest,
+    lower(regexp_replace(trim(s.guest), '\\s+', ' ', 'g')) AS name
+  FROM (
+    SELECT b.booking_id, trim(b.room) AS room, b.checkin, b.checkout, b.guest_email, coalesce(${guestName("b", "g")}, '') AS guest
+    FROM (
+      SELECT booking_id, room, checkin, checkout, guest_email, guest_name FROM bookings
+      UNION ALL SELECT booking_id, room, checkin, checkout, guest_email, guest_name FROM logs
+    ) b LEFT JOIN guests g ON g.email = b.guest_email
+  ) s
+)`;
+// An address used for several people belongs to a company or an agent.
+const OWN_ADDRESS = "(SELECT count(DISTINCT other.name) FROM stays other WHERE other.email = s.email) = 1";
+
+// ---- At tea time
+
+// Most food is ordered between 4 and 8 pm. The quarter of an hour is for a server that is just being restarted.
+const TEA_TIME = { from: "16:00", to: "16:15" };
+
+// Guests in the house who have not ordered and still have a free dish. An hour after the check-in they have
+// arrived, and an hour before the check-out there is still time to eat. Once per stay: the mark counts for the
+// address, because a room change makes a new booking of the same stay. Nobody gets it on top of the check-in email.
+export async function sendTeaTimeEmails(at = Date.now()): Promise<number> {
+  const [from, to] = span(TEA_TIME, startOfDay(at));
+  if (at < from || at >= to) return 0;
+  const now = readClock(await getOrderingSettings(), at);
+  if (now.phase === "stopped" || now.buffet) return 0;
+
+  await pool.query("DELETE FROM settings WHERE starts_with(key, 'tea_time_email:') AND modified_at < now() - interval '30 days'");
+  const { rows } = await pool.query(
+    `WITH ${STAYS}
+     SELECT DISTINCT ON (s.email) s.booking_id, s.room, s.checkin, s.checkout, s.email, s.guest AS name, '' AS phone, 'now' AS state
+     FROM stays s
+     WHERE s.checkin < now() - interval '1 hour' AND s.checkout > now() + interval '1 hour'
+       AND ${OWN_ADDRESS}
+       AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.booking_id = s.booking_id)
+       AND NOT EXISTS (
+         SELECT 1 FROM stays other JOIN settings sent ON sent.key = 'tea_time_email:' || other.booking_id WHERE other.email = s.email
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM settings plan
+         WHERE plan.key = 'check_in_email:' || s.booking_id AND (NOT plan.value ? 'done' OR plan.modified_at > now() - interval '2 hours')
+       )
+     ORDER BY s.email, s.checkin DESC`
+  );
+
+  let sent = 0;
+  for (const stay of rows as Stay[]) {
+    try {
+      const treat = isRealEmail(stay.email) && (await readTreat(stay, at));
+      if (!treat || treat.snacks.length < 2) continue;
+      // Marked before it is sent: a crash can skip a guest, but nobody gets it twice.
+      const { rowCount } = await pool.query("INSERT INTO settings (key, value) VALUES ($1, '{}') ON CONFLICT (key) DO NOTHING", [
+        `tea_time_email:${stay.booking_id}`,
+      ]);
+      if (!rowCount) continue;
+      await sendTeaTimeEmail(stay.email, firstName(stay.name) ?? "there", stay.room, treat);
+      sent += 1;
+    } catch (error) {
+      console.error("Tea time email failed:", whyNotSent(error));
+    }
   }
-  return false;
+  if (sent) console.log(`${sent} tea time emails sent`);
+  return sent;
+}
+
+export function startTeaTimeEmails() {
+  setInterval(() => {
+    sendTeaTimeEmails().catch((error) => console.error("Tea time emails failed:", error));
+  }, MINUTE);
 }
 
 // ---- 2 hours after check-out
@@ -96,19 +163,11 @@ export async function thankGuestsWhoLeft(): Promise<number> {
     );
     const { rows: marks } = await db.query("SELECT value->>'upTo' AS up_to FROM settings WHERE key = 'thank_you_emails' FOR UPDATE");
     const { rows } = await db.query(
-      `WITH stays AS (
-         SELECT s.booking_id, s.checkin, s.checkout, lower(trim(s.guest_email)) AS email,
-           lower(regexp_replace(trim(coalesce(${guestName("s", "g")}, '')), '\\s+', ' ', 'g')) AS name
-         FROM (
-           SELECT booking_id, checkin, checkout, guest_email, guest_name FROM bookings
-           UNION ALL SELECT booking_id, checkin, checkout, guest_email, guest_name FROM logs
-         ) s LEFT JOIN guests g ON g.email = s.guest_email
-       )
+      `WITH ${STAYS}
        SELECT DISTINCT ON (s.email) s.email, s.booking_id
        FROM stays s
        WHERE s.checkout > greatest($1::timestamptz, now() - interval '1 day') AND s.checkout <= now() - interval '2 hours'
-         -- an address used for several people belongs to a company or an agent
-         AND (SELECT count(DISTINCT other.name) FROM stays other WHERE other.email = s.email) = 1
+         AND ${OWN_ADDRESS}
          -- a room change closes one booking and opens the next; that guest has not left
          AND NOT EXISTS (
            SELECT 1 FROM stays next

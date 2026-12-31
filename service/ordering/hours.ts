@@ -97,7 +97,7 @@ export function readClock(settings: OrderingSettings, at = Date.now()): Now {
   let line = "Ordering is closed";
   if (phase.name === "buffet") line = `${phase.buffet} buffet${until ? ` until ${until}` : ""}`;
   if (phase.name === "open") line = !until ? "Open all day" : next?.name === "buffet" ? `Order until ${until}` : `Full menu until ${until}`;
-  if (phase.name === "night") line = !until ? "Night menu" : next?.name === "open" ? `Full menu from ${until}` : `Night menu until ${until}`;
+  if (phase.name === "night") line = !until ? "Night menu" : next?.name === "open" ? `Open · more from ${until}` : `Night menu until ${until}`;
 
   return {
     phase: phase.name,

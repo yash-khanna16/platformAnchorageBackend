@@ -96,9 +96,28 @@ export async function readOffers(stay: Stay | null, db: Db = pool, lock = false)
 const canBeGiven = (offer: Offer, onSale: (id: string) => boolean) =>
   offer.type === "free_item" ? offer.free.some((free) => onSale(free.item_id)) : offer.amount > 0;
 
-export async function offersForMenu(stay: Stay | null, dishes: Dish[]) {
+// The dishes that bring the free dish of an offer along when just one of them is ordered. `ready` is what can
+// be ordered now, and its order is kept. The rules of the cart decide, so the two never say different things.
+export function snacksOf(offer: Offer, ready: Dish[]): Dish[] {
+  const free = ready.flatMap((dish) => offer.free.filter((one) => one.item_id === dish.item_id).map(({ qty }) => ({ dish, qty })));
+  if (offer.type !== "free_item" || free.length === 0) return [];
+  return ready.filter((dish) => !free.some((one) => one.dish === dish) && applyOffers([offer], [{ dish, qty: 1 }, ...free], ready, () => true).applied);
+}
+
+// A free dish also says what it is and which snacks bring it along, for one tap on both.
+export function offersForMenu(offers: Offer[], dishes: Dish[], ready: Dish[]) {
   const onSale = (id: string) => dishes.some((dish) => dish.item_id === id && dish.available);
-  return (await readOffers(stay)).filter((offer) => canBeGiven(offer, onSale)).map(({ coupon_id, title, text }) => ({ id: coupon_id, title, text }));
+  return offers
+    .filter((offer) => canBeGiven(offer, onSale))
+    .map((offer) => ({
+      id: offer.coupon_id,
+      title: offer.title,
+      text: offer.text,
+      ...(offer.type === "free_item" && {
+        free: offer.free.filter((one) => onSale(one.item_id)).map(({ item_id, qty }) => ({ id: item_id, qty })),
+        snacks: snacksOf(offer, ready).map((dish) => dish.item_id),
+      }),
+    }));
 }
 
 export type OfferLine = {
