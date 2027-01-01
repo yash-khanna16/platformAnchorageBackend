@@ -15,6 +15,7 @@ import { readMenu } from "../service/ordering/menu";
 import { checkItems, checkKind, placeOrder, rateOrder, readCart, readMyStay, readOrders } from "../service/ordering/order";
 import { placeRequest, readRefused } from "../service/ordering/requests";
 import { changeOrderingSettings, getOrderingSettings, saveOrderingSettings } from "../service/ordering/settings";
+import { weatherNow } from "../service/ordering/weather";
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 
@@ -52,7 +53,7 @@ export const menu = answer(async (req) => {
 });
 
 // For the staff app, also before anybody has signed in.
-export const snow = answer(async () => ({ snow: (await getOrderingSettings()).snow }));
+export const snow = answer(async () => weatherNow(await getOrderingSettings()));
 
 export const cart = answer((req) => readCart(req.headers.token, roomOf(req), checkKind(req.body?.kind), checkItems(req.body?.items)));
 

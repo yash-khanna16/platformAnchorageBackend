@@ -8,6 +8,7 @@ import { getOrderingSettings } from "./settings";
 import { Offer, offersForMenu, readOffers, snacksOf } from "./offers";
 import { NEW_SERVICE, Service, servicesForMenu } from "./services";
 import { firstName, readStay, Stay } from "./guest";
+import { weatherNow } from "./weather";
 
 export type Kind = "food" | "essentials";
 export type Dish = {
@@ -134,6 +135,6 @@ export async function readMenu(stay: Stay | null) {
     essentials: onSale.filter((dish) => dish.service && dish.price > 0).map(card), // for pages from before the services
     offers: offersForMenu(offers, all, readyNow(food, now, ranking)),
     buffets: settings.buffets.filter((buffet) => buffet.days !== "off"),
-    snow: settings.snow,
+    ...weatherNow(settings),
   };
 }

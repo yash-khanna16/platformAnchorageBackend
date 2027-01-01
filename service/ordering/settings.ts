@@ -1,15 +1,16 @@
 // What staff can change about ordering without a release: the switch, the kitchen's hours,
-// the buffets, and if food is sold during them. All times are India time. The snow is for the
-// look of the guest app and the staff app alike.
+// the buffets, and if food is sold during them. All times are India time. The weather is for
+// the look of the guest app and the staff app alike.
 import type { PoolClient } from "pg";
 import pool from "../../db";
 import { BadInput } from "./errors";
+import { Weather, WEATHERS } from "./weather";
 
 export const BUFFET_DAYS = ["every day", "weekdays", "weekends", "off"] as const;
 export type BuffetDays = (typeof BUFFET_DAYS)[number];
 export type Hours = { from: string; to: string };
 export type Buffet = Hours & { name: string; days: BuffetDays };
-export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[]; during_buffets: boolean; snow: boolean };
+export type OrderingSettings = { open: boolean; kitchen: Hours; buffets: Buffet[]; during_buffets: boolean; snow: boolean; weather: Weather };
 
 export const DEFAULT_SETTINGS: OrderingSettings = {
   open: true,
@@ -21,6 +22,7 @@ export const DEFAULT_SETTINGS: OrderingSettings = {
   ],
   during_buffets: false,
   snow: true,
+  weather: "month",
 };
 
 export const isTime = (value: unknown): value is string => typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -43,10 +45,12 @@ export function checkSettings(value: any): OrderingSettings {
   // Missing in settings that were saved before this choice existed: then nothing is sold during a buffet.
   const during_buffets = value.during_buffets ?? false;
   if (typeof during_buffets !== "boolean") throw new BadInput("Please say if food is sold during a buffet.");
-  // Missing in the same way before December 2026 was over: it snows until somebody switches it off.
+  // Missing in the same way before December 2026 was over: on until somebody switches it off.
   const snow = value.snow ?? true;
-  if (typeof snow !== "boolean") throw new BadInput("Please say if it snows.");
-  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets, during_buffets, snow };
+  if (typeof snow !== "boolean") throw new BadInput("Please say if the weather is on or off.");
+  const weather = value.weather ?? "month";
+  if (!WEATHERS.includes(weather)) throw new BadInput("Please choose a weather.");
+  return { open: value.open, kitchen: readHours(value.kitchen, "the kitchen"), buffets, during_buffets, snow, weather };
 }
 
 export async function getOrderingSettings(db: Pick<PoolClient, "query"> = pool): Promise<OrderingSettings> {
@@ -90,7 +94,7 @@ export async function changeOrderingSettings(change: any): Promise<{ settings: O
     const settings = await getOrderingSettings(db);
 
     const parts: Record<string, [object | undefined, string[]]> = {
-      switches: [settings, ["open", "during_buffets", "snow"]],
+      switches: [settings, ["open", "during_buffets", "snow", "weather"]],
       kitchen: [settings.kitchen, ["from", "to"]],
       buffet: [settings.buffets.find((buffet) => buffet.name === name), ["from", "to", "days"]],
     };
