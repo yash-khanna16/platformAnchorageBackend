@@ -4,14 +4,15 @@
 // name, the rank and a partly hidden email. Each of them can check in once.
 //
 // Or on the way to us, behind the guest's personal link. Then the booking keeps its planned arrival
-// until the front desk says that the guest is there (see service/messages/arrivals.ts).
+// until the guest is there: the front desk says so (see service/messages/arrivals.ts), or the guest
+// types the room number like everybody else and finds only the photos done already.
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import pool, { withTransaction } from "../../db";
 import { tellStaffMealsChanged } from "../../socket";
 import { upsertGuestForCheckInQuery } from "../../models/cosqueries";
-import { guestName, guestRank } from "../../models/guestDetailsSql";
-import { noteCheckIn } from "../messages/arrivals";
+import { guestName, guestRank, hasArrived } from "../../models/guestDetailsSql";
+import { arrive, noteCheckIn } from "../messages/arrivals";
 import { behindLink } from "../messages/link";
 import { BadInput } from "./errors";
 import { planCheckInEmail } from "./followups";
@@ -22,7 +23,7 @@ import { isRealEmail } from "./mail";
 const STORAGE = "https://platformanchoragectp.s3.amazonaws.com/";
 const addressOf = (photo: string) => STORAGE + photo;
 
-type Guest = { booking_id: string; name: string; rank: string; email: string; document_url: string | null };
+type Guest = { booking_id: string; name: string; rank: string; email: string; document_url: string | null; arrived: boolean };
 type Refused = { ok: false; reason: "gone" };
 const GONE: Refused = { ok: false, reason: "gone" };
 
@@ -39,8 +40,8 @@ async function guestsAt(place: Place, db: Pick<PoolClient, "query"> = pool, lock
       : ["s.booking_id = ANY($1)", (await behindLink(place.code, db)).filter((guest) => !guest.arrived).map((guest) => guest.booking_id)];
   const { rows } = await db.query(
     `SELECT s.booking_id, coalesce(${guestName("s", "g")}, '') AS name, coalesce(${guestRank("s", "g")}, '') AS rank,
-       coalesce(s.guest_email, '') AS email, s.document_url
-     FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email
+       coalesce(s.guest_email, '') AS email, s.document_url, ${hasArrived("s", "a")} AS arrived
+     FROM bookings s LEFT JOIN guests g ON g.email = s.guest_email LEFT JOIN arrivals a ON a.booking_id = s.booking_id
      WHERE ${which} AND s.checkout > now()
      ORDER BY ${lock ? "s.booking_id FOR UPDATE OF s" : "s.checkin, s.booking_id"}`,
     [value]
@@ -48,7 +49,8 @@ async function guestsAt(place: Place, db: Pick<PoolClient, "query"> = pool, lock
   return rows;
 }
 
-const waitingAt = async (place: Place) => oncePerPerson((await guestsAt(place)).filter((guest) => !guest.document_url));
+const waitingAt = async (place: Place) =>
+  oncePerPerson((await guestsAt(place)).filter((guest) => ("room" in place ? !guest.arrived : !guest.document_url)));
 
 // "ra•••@example.com"
 function partlyHidden(email: string): string {
@@ -65,6 +67,7 @@ export async function whoIsWaiting(room: string) {
       name: names[index],
       rank: guest.rank.trim(),
       email: isRealEmail(guest.email) ? partlyHidden(guest.email.trim()) : null,
+      done: guest.document_url !== null, // the ID came on the way
     })),
   };
 }
@@ -98,7 +101,7 @@ export async function checkIn(place: Place, { person, front, back, email, signIn
     if (rowCount !== photos.length) throw new BadInput("The photos are missing.");
 
     // The same photos once more: the first answer got lost on the way to the phone.
-    if (guest.document_url) return guest.document_url === addressOf(front) ? { guest, first: false } : null;
+    if (arrived ? guest.arrived : guest.document_url) return guest.document_url === addressOf(front) ? { guest, first: false } : null;
     if (arrived && !email && !isRealEmail(guest.email)) throw new BadInput("The email is missing.");
 
     await db.query(
@@ -116,6 +119,22 @@ export async function checkIn(place: Place, { person, front, back, email, signIn
   if (first && arrived) planCheckInEmail(guest.booking_id);
   tellStaffMealsChanged(); // the meal list says when somebody arrived
   return signIn ? { ok: true, token: tokenFor(guest) } : { ok: true };
+}
+
+// The ID came on the way, so this is the same as the button Arrived in the staff app. Nobody is signed in
+// by it: a photo of an ID was asked for that, and here is only a room number.
+export async function arriveWithId(room: string, person: string, email: string | null): Promise<{ ok: true } | Refused> {
+  const booking_id = await withTransaction(async (db) => {
+    const guest = (await guestsAt({ room }, db, true)).find((one) => personKey(one) === person);
+    if (!guest?.document_url) return null;
+    if (!email && !isRealEmail(guest.email)) throw new BadInput("The email is missing.");
+    if (email && !guest.arrived) {
+      await db.query("UPDATE bookings SET guest_email = $2 WHERE booking_id = $1", [guest.booking_id, email]);
+      await db.query(upsertGuestForCheckInQuery, [email, guest.email, guest.booking_id]);
+    }
+    return guest.booking_id;
+  });
+  return booking_id && (await arrive(booking_id)).ok ? { ok: true } : GONE;
 }
 
 // Guests are told that their photos are deleted 15 days after the stay. That includes photos they

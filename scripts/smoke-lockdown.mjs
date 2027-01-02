@@ -52,7 +52,7 @@ check("the addresses of the earlier guest app are closed", open.length === 0, `s
 
 const found = await call("/api/ordering/checkin", { headers: { room: room ?? "check" } });
 const people = found.body.people;
-const leaked = [...new Set((people ?? []).flatMap(Object.keys))].filter((field) => !["id", "name", "rank", "email"].includes(field));
+const leaked = [...new Set((people ?? []).flatMap(Object.keys))].filter((field) => !["id", "name", "rank", "email", "done"].includes(field));
 check(`check-in finds a room and hides personal details (${people?.length ?? 0} guests)`, found.status === 200 && Array.isArray(people) && leaked.length === 0, leaked.join(", ") || `got ${found.status}`);
 check("server is still up", (await call("/")).status === 200, "no answer");
 console.log(failed ? `\n${failed} check(s) failed. Do not swap this container in.` : "\nAll good.");

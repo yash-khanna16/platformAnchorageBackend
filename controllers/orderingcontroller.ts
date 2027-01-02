@@ -7,7 +7,7 @@ import { NextFunction, Request, Response } from "express";
 import pool from "../db";
 import { whoEats } from "../service/meals/buffet";
 import { openLink, stayToRate } from "../service/messages/link";
-import { checkIn, namePhoto, Place, whoIsWaiting } from "../service/ordering/checkin";
+import { arriveWithId, checkIn, namePhoto, Place, whoIsWaiting } from "../service/ordering/checkin";
 import { BadInput } from "../service/ordering/errors";
 import { confirmByCode, confirmByNumber, currentStay, sendCode, Stay } from "../service/ordering/guest";
 import { changeItem } from "../service/ordering/items";
@@ -124,6 +124,7 @@ export const checkin = answer((req) => {
   const { person, front, back, email, signIn } = req.body ?? {};
   const typed = email ? text(email, "The email").toLowerCase() : null;
   if (typed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)) throw new BadInput("Enter the whole email address.");
+  if (!front) return arriveWithId(roomOf(req), text(person, "The guest"), typed);
   return checkIn(byRoom(req), {
     person: text(person, "The guest"),
     front: text(front, "The photo"),
