@@ -2,7 +2,7 @@ import pool, { withTransaction } from "../db";
 import { gstOn } from "../constants";
 import { convertUTCToIST } from "../service/guestservice";
 import { keepRefused } from "../service/ordering/requests";
-import { adminCoupon, Coupon, FreeItem, itemDetailsType, orderType } from "../types/cos";
+import { adminCoupon, FreeItem, itemDetailsType, orderType } from "../types/cos";
 import {
   addOrderQuery,
   deleteItemQuery,
@@ -37,9 +37,6 @@ import {
   fetchCategoryQuery,
   updateCategoryNameQuery,
   updateCategorySequenceQuery,
-  fetchCheckinByRoomQuery,
-  updateCheckInGuestQuery,
-  upsertGuestForCheckInQuery,
   freeItemsAddedQuery,
   freeItemsDeletedQuery,
   deleteCouponAdminQuery,
@@ -56,8 +53,6 @@ import {
 } from "./cosqueries";
 
 import { v4 as uuidv4 } from "uuid";
-
-const coupon_id_checkin = '0442e20b-020f-438a-a6b4-3c0564e2f5a1';
 
 export async function fetchAllItemsModel() {
   try {
@@ -477,40 +472,6 @@ export async function fetchBestSeller() {
     throw new Error("Error updating feedback cos");
   }
 }
-
-export async function fetchCheckInByRoomModel(room: string) {
-  try {
-    const result = await pool.query(fetchCheckinByRoomQuery, [room]);
-    return result.rows;
-  } catch (error) {
-    console.error("Error fetching check in by room", error);
-    throw new Error("Error fetching check in by room");
-  }
-}
-
-export async function updateCheckinGuestModel(booking_id: string, document_url: string, email: string, room: string, document_url_back: string|null) {
-  try {
-    return await withTransaction(async (client) => {
-      const res = await client.query(updateCheckInGuestQuery,[document_url, email, booking_id, new Date(), document_url_back]);
-      if (res.rows.length === 0) {
-        throw new Error(`Booking ${booking_id} not found`);
-      }
-      const old_email = res.rows[0].old_email;
-      // await pool.query(upsertRestrictionUserQuery,[coupon_id_checkin,email,convertUTCToIST(new Date()),convertUTCToIST(new Date()),true]);
-      const res2 = await client.query(fetchCouponDetailsQuery,[coupon_id_checkin]);
-      const coupon:Coupon = res2.rows[0];
-
-      await client.query(upsertGuestForCheckInQuery, [email, old_email, booking_id]);
-      return {message: "Check-In updated successfully!",coupon:coupon};
-    });
-  } catch (error) {
-    console.error("Error updating check in guest", error);
-    throw new Error("Error updating check in guest");
-  }
-}
-
-
-
 
 export async function addCouponAdminModel(couponData: adminCoupon) {
   console.log(couponData)

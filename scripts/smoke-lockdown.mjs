@@ -39,10 +39,10 @@ const cart = async (qty) => (await call("/api/ordering/cart", json({ room: "chec
 const [one, negative] = [await cart(1), await cart(-1)];
 check("the cart opens, and negative quantities are refused", one === 200 && negative === 400, `got ${one} and ${negative}`);
 
-// Of the guest app before December 2026 only check-in and the rating of a stay are left under /api/cos.
+// Of the guest app before December 2026 only the rating of a stay is left under /api/cos.
 const closed = {
-  GET: ["fetchBookingByRoom", "sendOTPbyEmail", "fetchAllItems", "verifyOTP", "fetchOrdersByBookingId", "fetchBookingByBookingId", "fetchSchedule", "updateFeedback", "fetchAllCoupons", "fetchGuestDataByEmail"],
-  POST: ["addOrder", "validateCoupon"],
+  GET: ["fetchBookingByRoom", "sendOTPbyEmail", "fetchAllItems", "verifyOTP", "fetchOrdersByBookingId", "fetchBookingByBookingId", "fetchSchedule", "updateFeedback", "fetchAllCoupons", "fetchGuestDataByEmail", "fetchCheckInByBoom"],
+  POST: ["addOrder", "validateCoupon", "checkinGuest"],
 };
 const open = [];
 for (const [method, paths] of Object.entries(closed)) {
@@ -50,10 +50,10 @@ for (const [method, paths] of Object.entries(closed)) {
 }
 check("the addresses of the earlier guest app are closed", open.length === 0, `still open: ${open.join(", ")}`);
 
-const found = await call("/api/cos/fetchCheckInByBoom", { headers: { room: room ?? "check" } });
-const hidden = ["guest_phone", "guest_id_number", "document_url", "document_url_back", "remarks", "phone", "id", "otp"];
-const leaked = [...new Set((Array.isArray(found.body) ? found.body : []).flatMap((row) => hidden.filter((f) => f in row)))];
-check(`check-in finds a room and hides personal details (${found.body.length ?? 0} guests)`, found.status === 200 && Array.isArray(found.body) && leaked.length === 0, leaked.join(", ") || `got ${found.status}`);
+const found = await call("/api/ordering/checkin", { headers: { room: room ?? "check" } });
+const people = found.body.people;
+const leaked = [...new Set((people ?? []).flatMap(Object.keys))].filter((field) => !["id", "name", "rank", "email"].includes(field));
+check(`check-in finds a room and hides personal details (${people?.length ?? 0} guests)`, found.status === 200 && Array.isArray(people) && leaked.length === 0, leaked.join(", ") || `got ${found.status}`);
 check("server is still up", (await call("/")).status === 200, "no answer");
 console.log(failed ? `\n${failed} check(s) failed. Do not swap this container in.` : "\nAll good.");
 process.exit(failed ? 1 : 0);

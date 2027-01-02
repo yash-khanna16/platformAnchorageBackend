@@ -262,30 +262,6 @@ export const fetchBestSellerQuery = `WITH RankedItems AS (
   WHERE rank <= 2
   ORDER BY category, occurrence_count DESC;`;
 
-  export const fetchCheckinByRoomQuery = `
-  SELECT *, ${guestDetailColumns("b", "g")}
-  FROM bookings AS b
-  JOIN guests AS g ON g.email = b.guest_email
-  WHERE b.document_url IS NULL
-    AND b.room = $1
-    AND (
-      NOW() BETWEEN b.checkin AND b.checkout
-      OR (b.checkin > NOW() AND b.checkin <= NOW() + INTERVAL '6 hours')
-    );
-  `;
-  
-export const updateCheckInGuestQuery = `
-    WITH old_data AS (
-        SELECT guest_email
-        FROM bookings
-        WHERE booking_id = $3
-    )
-    UPDATE bookings
-    SET document_url = $1, guest_email = $2, checkin = $4, document_url_back = $5
-    WHERE booking_id = $3
-    RETURNING (SELECT guest_email FROM old_data) AS old_email;
-`;
-
 // Check-in may change the booking's email. Make sure a guests row exists for
 // the new email and holds this stay's details (the guest app reads company
 // from it to decide whether to show meals), but never rename or delete the old

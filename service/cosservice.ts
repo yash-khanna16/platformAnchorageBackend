@@ -35,8 +35,6 @@ import {
   addCouponAdminModel,
   deleteCouponAdminModel,
   updateCouponAdminModel,
-  fetchCheckInByRoomModel,
-  updateCheckinGuestModel,
 } from "../models/cosmodel";
 import nodemailer from "nodemailer";
 import dotenv from "dotenv";
@@ -45,7 +43,6 @@ import { v4 as uuidv4 } from "uuid";
 import { tellStaffOrdersChanged } from "../socket";
 import { ORDER_STEPS, orderIsGone, OrderRefused, WAITING } from "./orderflow";
 import { isRealEmail, sendCancellationEmail, sendConfirmedEmail, sendDeliveredEmail, sendOrderEmail, sendRefusedEmail } from "./ordering/mail";
-import { planCheckInEmail } from "./ordering/followups";
 import { checkCoupon, indiaDay } from "./ordering/coupons";
 import { BadInput } from "./ordering/errors";
 import { NEW_SERVICE } from "./ordering/services";
@@ -1140,40 +1137,6 @@ export function transformCoupons(coupons: any): any[] {
 
   // Convert the transformedCoupons object back into an array
   return Object.values(transformedCoupons);
-}
-
-export async function fetchCheckinByRoomService(room: string) {
-  return new Promise((resolve, reject) => {
-    fetchCheckInByRoomModel(room)
-      .then((results) => {
-        resolve(results);
-      })
-      .catch((error) => {
-        console.log("error fetching checkin by room", error);
-        reject("Error fetching checkin by room!");
-      });
-  });
-}
-
-export async function updateCheckinGuestService(
-  booking_id: string,
-  document_url: string,
-  email: string,
-  room: string,
-  name: string,
-  document_url_back: string | null
-) {
-  return new Promise((resolve, reject) => {
-    updateCheckinGuestModel(booking_id, document_url, email, room, document_url_back)
-      .then((results) => {
-        planCheckInEmail(booking_id);
-        resolve({ message: results.message });
-      })
-      .catch((error) => {
-        console.log("error updating checkin ", error);
-        reject("Error updating checkin ");
-      });
-  });
 }
 
 export function addCouponAdminService(couponData: adminCoupon): Promise<any> {
