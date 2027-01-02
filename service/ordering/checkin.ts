@@ -49,8 +49,9 @@ async function guestsAt(place: Place, db: Pick<PoolClient, "query"> = pool, lock
   return rows;
 }
 
-const waitingAt = async (place: Place) =>
-  oncePerPerson((await guestsAt(place)).filter((guest) => ("room" in place ? !guest.arrived : !guest.document_url)));
+// Everybody without an ID, and at a room also whoever sent it on the way and is not there yet.
+const waits = (guest: Guest, place: Place) => !guest.document_url || ("room" in place && !guest.arrived);
+const waitingAt = async (place: Place) => oncePerPerson((await guestsAt(place)).filter((guest) => waits(guest, place)));
 
 // "ra•••@example.com"
 function partlyHidden(email: string): string {
@@ -67,7 +68,7 @@ export async function whoIsWaiting(room: string) {
       name: names[index],
       rank: guest.rank.trim(),
       email: isRealEmail(guest.email) ? partlyHidden(guest.email.trim()) : null,
-      done: guest.document_url !== null, // the ID came on the way
+      done: Boolean(guest.document_url), // the ID came on the way
     })),
   };
 }
@@ -101,7 +102,7 @@ export async function checkIn(place: Place, { person, front, back, email, signIn
     if (rowCount !== photos.length) throw new BadInput("The photos are missing.");
 
     // The same photos once more: the first answer got lost on the way to the phone.
-    if (arrived ? guest.arrived : guest.document_url) return guest.document_url === addressOf(front) ? { guest, first: false } : null;
+    if (!waits(guest, place)) return guest.document_url === addressOf(front) ? { guest, first: false } : null;
     if (arrived && !email && !isRealEmail(guest.email)) throw new BadInput("The email is missing.");
 
     await db.query(
